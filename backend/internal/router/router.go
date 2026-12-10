@@ -45,9 +45,14 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	// Dependencies, built once at boot.
 	categoryRepo := repository.NewCategoryRepo(database)
 	productRepo := repository.NewProductRepo(database)
+	orderRepo := repository.NewOrderRepo(database)
+	settingsRepo := repository.NewSettingsRepo(database)
+
 	catalogueSvc := service.NewCatalogueService(productRepo, categoryRepo)
+	orderSvc := service.NewOrderService(orderRepo, productRepo, settingsRepo, cfg.WhatsAppNumber)
 
 	catalogue := public.NewCatalogueHandler(catalogueSvc, log)
+	orders := public.NewOrderHandler(orderSvc, log)
 	health := public.NewHealthHandler(func(c *gin.Context) error {
 		return database.Health(c.Request.Context())
 	})
@@ -66,8 +71,16 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 			read.GET("/products/:slug", catalogue.GetProduct)
 		}
 
-		// Public writes land here as they are built: POST /orders,
-		// POST /quotes, POST /uploads/sign. Each gets its own tighter bucket.
+		// Public writes. Each gets its own tighter bucket, keyed by IP.
+		v1.POST("/orders",
+			middleware.RateLimit(5, 10*time.Minute),
+			orders.Create)
+
+		v1.GET("/orders/:orderNumber",
+			middleware.RateLimit(20, time.Hour),
+			orders.Track)
+
+		// Still to come: POST /quotes, POST /uploads/sign.
 	}
 
 	return r

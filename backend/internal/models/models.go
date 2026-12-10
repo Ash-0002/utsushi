@@ -91,3 +91,75 @@ type ProductFilter struct {
 }
 
 func (f ProductFilter) Offset() int { return (f.Page - 1) * f.Limit }
+
+// Order mirrors the orders table. There is no user id: checkout is guest-only.
+type Order struct {
+	ID            string       `json:"id"`
+	OrderNumber   string       `json:"orderNumber"`
+	CustomerName  string       `json:"customerName"`
+	Phone         string       `json:"phone"`
+	Email         *string      `json:"email,omitempty"`
+	AddressLine1  string       `json:"addressLine1"`
+	AddressLine2  *string      `json:"addressLine2,omitempty"`
+	City          string       `json:"city"`
+	State         string       `json:"state"`
+	Pincode       string       `json:"pincode"`
+	SubtotalPaise int          `json:"subtotalPaise"`
+	ShippingPaise int          `json:"shippingPaise"`
+	TotalPaise    int          `json:"totalPaise"`
+	Status        string       `json:"status"`
+	PaymentStatus string       `json:"paymentStatus"`
+	PaymentMethod string       `json:"paymentMethod"`
+	Channel       string       `json:"channel"`
+	CustomerNote  *string      `json:"customerNote,omitempty"`
+	DispatchBy    *time.Time   `json:"dispatchBy,omitempty"`
+	Items         []OrderItem  `json:"items"`
+	Events        []OrderEvent `json:"events,omitempty"`
+	CreatedAt     time.Time    `json:"createdAt"`
+	UpdatedAt     time.Time    `json:"updatedAt"`
+}
+
+// OrderItem keeps snapshots of name, colour and price. A price change next
+// month must not rewrite last month's invoice.
+type OrderItem struct {
+	ID                  string  `json:"id"`
+	ProductID           *string `json:"productId,omitempty"`
+	VariantID           *string `json:"variantId,omitempty"`
+	ProductNameSnapshot string  `json:"productName"`
+	ColourSnapshot      *string `json:"colour,omitempty"`
+	MaterialSnapshot    *string `json:"material,omitempty"`
+	UnitPricePaise      int     `json:"unitPricePaise"`
+	Quantity            int     `json:"quantity"`
+	LineTotalPaise      int     `json:"lineTotalPaise"`
+}
+
+type OrderEvent struct {
+	FromStatus *string   `json:"fromStatus,omitempty"`
+	ToStatus   string    `json:"toStatus"`
+	Note       *string   `json:"note,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// NewOrderLine is one requested line, before the server prices it.
+type NewOrderLine struct {
+	ProductID string
+	VariantID string
+	Quantity  int
+}
+
+// NewOrder is the validated checkout input. It deliberately carries no
+// prices: every amount is recomputed server-side.
+type NewOrder struct {
+	Name           string
+	Phone          string
+	Email          string
+	AddressLine1   string
+	AddressLine2   string
+	City           string
+	State          string
+	Pincode        string
+	Note           string
+	Channel        string
+	Lines          []NewOrderLine
+	IdempotencyKey string
+}

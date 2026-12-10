@@ -1,0 +1,360 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Ash-0002/utsushi/backend/internal/models"
+	"github.com/Ash-0002/utsushi/backend/internal/repository"
+	"github.com/Ash-0002/utsushi/backend/internal/validator"
+)
+
+const (
+	maxOrderLines    = 20
+	maxLineQuantity  = 50
+	fallbackShipping = 6000   // paise
+	fallbackFreeOver = 150000 // paise
+	fallbackDispatch = 5      // days
+)
+
+type OrderService struct {
+	orders   *repository.OrderRepo
+	products *repository.ProductRepo
+	settings *repository.SettingsRepo
+	// whatsAppFallback is used when the settings row is empty.
+	whatsAppFallback string
+}
+
+func NewOrderService(o *repository.OrderRepo, p *repository.ProductRepo,
+	s *repository.SettingsRepo, whatsApp string) *OrderService {
+	return &OrderService{orders: o, products: p, settings: s, whatsAppFallback: whatsApp}
+}
+
+// CreatedOrder is what the checkout screen needs back.
+type CreatedOrder struct {
+	Order       *models.Order
+	WhatsAppURL string
+}
+
+// Create prices and persists an order.
+//
+// The client sends product ids, variant ids and quantities. It does NOT send
+// prices, and any price it did send would be ignored: every amount below is
+// read from the database and recomputed here. This is the single most
+// security-sensitive function in the codebase.
+func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*CreatedOrder, error) {
+	if err := validateNewOrder(&in); err != nil {
+		return nil, err
+	}
+
+	// A repeat submission returns the original order rather than a second one.
+	if in.IdempotencyKey != "" {
+		existing, err := s.orders.FindByIdempotencyKey(ctx, in.IdempotencyKey)
+		if err != nil {
+			return nil, fmt.Errorf("idempotency lookup: %w", err)
+		}
+		if existing != nil {
+			return s.decorate(ctx, existing)
+		}
+	}
+
+	settings, err := s.settings.All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	if !repository.BoolSetting(settings, "accepting_orders", true) {
+		return nil, fmt.Errorf("%w: the shop is not accepting orders right now", ErrConflict)
+	}
+
+	// Load only the products actually referenced, and only live ones.
+	ids := make([]string, 0, len(in.Lines))
+	seen := map[string]bool{}
+	for _, l := range in.Lines {
+		if !seen[l.ProductID] {
+			seen[l.ProductID] = true
+			ids = append(ids, l.ProductID)
+		}
+	}
+
+	found, _, err := s.products.List(ctx, models.ProductFilter{
+		IDs: ids, Page: 1, Limit: maxOrderLines * 2, Sort: "newest",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load products: %w", err)
+	}
+
+	byID := make(map[string]models.Product, len(found))
+	for _, p := range found {
+		byID[p.ID] = p
+	}
+
+	order := &models.Order{
+		CustomerName:  in.Name,
+		Phone:         in.Phone,
+		AddressLine1:  in.AddressLine1,
+		City:          in.City,
+		State:         in.State,
+		Pincode:       in.Pincode,
+		PaymentMethod: "upi_manual",
+		Channel:       in.Channel,
+		Items:         make([]models.OrderItem, 0, len(in.Lines)),
+	}
+	order.Email = optional(in.Email)
+	order.AddressLine2 = optional(in.AddressLine2)
+	order.CustomerNote = optional(in.Note)
+
+	fields := map[string]string{}
+	subtotal := 0
+	longestLead := 0
+
+	for i, line := range in.Lines {
+		product, ok := byID[line.ProductID]
+		if !ok {
+			fields[fmt.Sprintf("items.%d.productId", i)] =
+				"This product is no longer available."
+			continue
+		}
+
+		variant, ok := findVariant(product, line.VariantID)
+		if !ok {
+			fields[fmt.Sprintf("items.%d.variantId", i)] =
+				"That colour is not available for this product."
+			continue
+		}
+		if !variant.IsAvailable {
+			fields[fmt.Sprintf("items.%d.variantId", i)] =
+				fmt.Sprintf("%s is out of filament at the moment.", variant.ColourName)
+			continue
+		}
+
+		// The only place a unit price is ever produced.
+		unit := product.PricePaise + variant.PriceDeltaPaise
+		if unit < 0 {
+			unit = 0
+		}
+		lineTotal := unit * line.Quantity
+		subtotal += lineTotal
+
+		if product.LeadTimeDays > longestLead {
+			longestLead = product.LeadTimeDays
+		}
+
+		colour := variant.ColourName
+		material := product.Material
+		order.Items = append(order.Items, models.OrderItem{
+			ProductID:           strPtr(product.ID),
+			VariantID:           strPtr(variant.ID),
+			ProductNameSnapshot: product.Name,
+			ColourSnapshot:      &colour,
+			MaterialSnapshot:    &material,
+			UnitPricePaise:      unit,
+			Quantity:            line.Quantity,
+			LineTotalPaise:      lineTotal,
+		})
+	}
+
+	if len(fields) > 0 {
+		return nil, NewFieldError(fields)
+	}
+
+	flat := repository.IntSetting(settings, "flat_shipping_paise", fallbackShipping)
+	freeOver := repository.IntSetting(settings, "free_shipping_threshold_paise", fallbackFreeOver)
+
+	shipping := flat
+	if freeOver > 0 && subtotal >= freeOver {
+		shipping = 0
+	}
+
+	order.SubtotalPaise = subtotal
+	order.ShippingPaise = shipping
+	order.TotalPaise = subtotal + shipping
+
+	if longestLead == 0 {
+		longestLead = repository.IntSetting(settings, "dispatch_days_max", fallbackDispatch)
+	}
+	dispatch := time.Now().AddDate(0, 0, longestLead)
+	order.DispatchBy = &dispatch
+
+	if err := s.orders.Create(ctx, order, in.IdempotencyKey); err != nil {
+		// Two identical submissions can race past the lookup above; the unique
+		// index settles it and we return the winner.
+		if errors.Is(err, repository.ErrDuplicateIdempotencyKey) {
+			existing, lookupErr := s.orders.FindByIdempotencyKey(ctx, in.IdempotencyKey)
+			if lookupErr == nil && existing != nil {
+				return s.decorate(ctx, existing)
+			}
+		}
+		return nil, fmt.Errorf("create order: %w", err)
+	}
+
+	return s.decorate(ctx, order)
+}
+
+// Track returns an order for the public tracking page. The phone number must
+// match: without it we report not-found rather than unauthorised, so the
+// endpoint never confirms that an order number exists.
+func (s *OrderService) Track(ctx context.Context, number, phone string) (*models.Order, error) {
+	normalised := validator.NormalisePhone(phone)
+	if normalised == "" {
+		return nil, ErrNotFound
+	}
+
+	order, err := s.orders.FindByNumber(ctx, strings.ToUpper(strings.TrimSpace(number)))
+	if err != nil {
+		return nil, fmt.Errorf("find order: %w", err)
+	}
+	if order == nil || order.Phone != normalised {
+		return nil, ErrNotFound
+	}
+
+	// Tracking is public, so strip everything the customer does not need to
+	// see and an onlooker should not.
+	order.AddressLine1 = ""
+	order.AddressLine2 = nil
+	order.Email = nil
+	return order, nil
+}
+
+func (s *OrderService) decorate(ctx context.Context, o *models.Order) (*CreatedOrder, error) {
+	number := s.whatsAppFallback
+	if settings, err := s.settings.All(ctx); err == nil {
+		if v := strings.TrimSpace(settings["whatsapp_number"]); v != "" {
+			number = v
+		}
+	}
+	return &CreatedOrder{Order: o, WhatsAppURL: buildWhatsAppURL(number, o)}, nil
+}
+
+// buildWhatsAppURL pre-fills the message the customer sends. An empty shop
+// number yields an empty string, and the frontend falls back to showing the
+// order number instead of a broken link.
+func buildWhatsAppURL(shopNumber string, o *models.Order) string {
+	digits := validator.NormalisePhone(shopNumber)
+	if digits == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Order %s\n\n", o.OrderNumber)
+	for _, it := range o.Items {
+		colour := ""
+		if it.ColourSnapshot != nil {
+			colour = " (" + *it.ColourSnapshot + ")"
+		}
+		fmt.Fprintf(&b, "%d x %s%s - %s\n",
+			it.Quantity, it.ProductNameSnapshot, colour, rupees(it.LineTotalPaise))
+	}
+	fmt.Fprintf(&b, "\nSubtotal: %s\nShipping: %s\nTotal: %s\n\n",
+		rupees(o.SubtotalPaise), rupees(o.ShippingPaise), rupees(o.TotalPaise))
+	fmt.Fprintf(&b, "%s\n%s, %s %s\nPhone: %s\n",
+		o.AddressLine1, o.City, o.State, o.Pincode, o.Phone)
+
+	// wa.me expects the country code without a plus.
+	if len(digits) == 10 {
+		digits = "91" + digits
+	}
+	return "https://wa.me/" + digits + "?text=" + url.QueryEscape(b.String())
+}
+
+// rupees formats paise for the WhatsApp message. Integer maths only.
+func rupees(paise int) string {
+	if paise%100 == 0 {
+		return fmt.Sprintf("Rs %d", paise/100)
+	}
+	return fmt.Sprintf("Rs %d.%02d", paise/100, paise%100)
+}
+
+func validateNewOrder(in *models.NewOrder) error {
+	fields := map[string]string{}
+
+	in.Name = strings.TrimSpace(in.Name)
+	if !validator.InRange(in.Name, 2, 80) {
+		fields["name"] = "Enter your full name."
+	}
+
+	in.Phone = validator.NormalisePhone(in.Phone)
+	if !validator.IsPhone(in.Phone) {
+		fields["phone"] = "Enter a 10-digit mobile number we can reach on WhatsApp."
+	}
+
+	in.AddressLine1 = strings.TrimSpace(in.AddressLine1)
+	if !validator.InRange(in.AddressLine1, 5, 160) {
+		fields["addressLine1"] = "Enter the street address."
+	}
+
+	in.City = strings.TrimSpace(in.City)
+	if !validator.InRange(in.City, 2, 60) {
+		fields["city"] = "Enter the city."
+	}
+
+	in.State = strings.TrimSpace(in.State)
+	if !validator.InRange(in.State, 2, 60) {
+		fields["state"] = "Enter the state."
+	}
+
+	in.Pincode = strings.TrimSpace(in.Pincode)
+	if !validator.IsPincode(in.Pincode) {
+		fields["pincode"] = "Enter a 6-digit pincode."
+	}
+
+	if in.Email = strings.TrimSpace(in.Email); in.Email != "" {
+		if !strings.Contains(in.Email, "@") || !validator.InRange(in.Email, 5, 120) {
+			fields["email"] = "That email address does not look right."
+		}
+	}
+
+	switch in.Channel {
+	case "":
+		in.Channel = "whatsapp"
+	case "whatsapp", "web":
+	default:
+		fields["channel"] = "Unknown checkout channel."
+	}
+
+	switch {
+	case len(in.Lines) == 0:
+		fields["items"] = "Your cart is empty."
+	case len(in.Lines) > maxOrderLines:
+		fields["items"] = fmt.Sprintf("An order can hold at most %d different items.", maxOrderLines)
+	}
+
+	for i, l := range in.Lines {
+		if strings.TrimSpace(l.ProductID) == "" {
+			fields[fmt.Sprintf("items.%d.productId", i)] = "Missing product."
+		}
+		if strings.TrimSpace(l.VariantID) == "" {
+			fields[fmt.Sprintf("items.%d.variantId", i)] = "Choose a colour."
+		}
+		if l.Quantity < 1 || l.Quantity > maxLineQuantity {
+			fields[fmt.Sprintf("items.%d.quantity", i)] =
+				fmt.Sprintf("Quantity must be between 1 and %d.", maxLineQuantity)
+		}
+	}
+
+	if len(fields) > 0 {
+		return NewFieldError(fields)
+	}
+	return nil
+}
+
+func findVariant(p models.Product, variantID string) (models.Variant, bool) {
+	for _, v := range p.Variants {
+		if v.ID == variantID {
+			return v, true
+		}
+	}
+	return models.Variant{}, false
+}
+
+func strPtr(s string) *string { return &s }
+
+func optional(s string) *string {
+	if t := strings.TrimSpace(s); t != "" {
+		return &t
+	}
+	return nil
+}
