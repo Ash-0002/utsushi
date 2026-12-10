@@ -39,6 +39,7 @@ func (h *CatalogueHandler) ListCategories(c *gin.Context) {
 // ListProducts serves /shop, /c/[category] and the home page "new this week".
 func (h *CatalogueHandler) ListProducts(c *gin.Context) {
 	f := models.ProductFilter{
+		IDs:           c.QueryArray("ids"),
 		CategorySlugs: c.QueryArray("category"),
 		Materials:     c.QueryArray("material"),
 		Colour:        strings.TrimSpace(c.Query("colour")),

@@ -98,10 +98,17 @@ func normaliseFilter(f *models.ProductFilter) error {
 		}
 	}
 
+	// The cart posts one id per line; 50 is well past any real cart.
+	if len(f.IDs) > 50 {
+		fields["ids"] = "Too many ids in one request."
+	}
+
 	if f.Page < 1 {
 		f.Page = 1
 	}
 	switch {
+	case f.Limit == 0 && len(f.IDs) > 0:
+		f.Limit = maxPageLimit
 	case f.Limit == 0:
 		f.Limit = defaultPageLimit
 	case f.Limit < 1 || f.Limit > maxPageLimit:

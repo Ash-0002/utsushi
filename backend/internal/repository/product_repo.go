@@ -30,6 +30,10 @@ func (r *ProductRepo) List(ctx context.Context, f models.ProductFilter) ([]model
 		args  []any
 	)
 
+	if len(f.IDs) > 0 {
+		args = append(args, f.IDs)
+		where = append(where, fmt.Sprintf("p.id = ANY($%d)", len(args)))
+	}
 	if len(f.CategorySlugs) > 0 {
 		args = append(args, f.CategorySlugs)
 		where = append(where, fmt.Sprintf("c.slug = ANY($%d)", len(args)))

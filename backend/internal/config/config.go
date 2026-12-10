@@ -6,11 +6,16 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 type Config struct {
@@ -63,10 +68,45 @@ func (r RazorpayConfig) Enabled() bool {
 
 func (c Config) IsProduction() bool { return c.Env == "production" }
 
-// Load reads configuration from the environment. The returned error names
-// every problem at once, so a misconfigured deploy is fixed in one pass
-// instead of one restart per missing variable.
+// LoadDotEnv reads a .env file into the process environment when one exists.
+//
+// Real environment variables always win: a value already set is never
+// overwritten, so a deployed container ignores a .env that shipped by
+// accident. A missing file is not an error, because production sets real
+// variables instead.
+//
+// It walks up from the working directory so `go run ./cmd/api` and
+// `go run ./cmd/migrate` both find backend/.env without being run from there.
+func LoadDotEnv() error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	for i := 0; i < 4; i++ {
+		candidate := filepath.Join(dir, ".env")
+		if _, err := os.Stat(candidate); err == nil {
+			return godotenv.Load(candidate)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read %s: %w", candidate, err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return nil
+}
+
+// Load reads configuration from the environment, after pulling in a .env file
+// if one is present. The returned error names every problem at once, so a
+// misconfigured deploy is fixed in one pass instead of one restart per
+// missing variable.
 func Load() (*Config, error) {
+	if err := LoadDotEnv(); err != nil {
+		return nil, err
+	}
+
 	var problems []string
 
 	cfg := &Config{
@@ -131,7 +171,14 @@ func Load() (*Config, error) {
 	}
 
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("invalid configuration:\n  - %s", strings.Join(problems, "\n  - "))
+		hint := ""
+		if !dotEnvFound() {
+			hint = "\n\nNo .env file was found. From the backend directory:\n" +
+				"  cp .env.example .env\n" +
+				"  # then set DATABASE_URL, and set JWT_SECRET to: openssl rand -base64 48"
+		}
+		return nil, fmt.Errorf("invalid configuration:\n  - %s%s",
+			strings.Join(problems, "\n  - "), hint)
 	}
 	return cfg, nil
 }
@@ -167,4 +214,24 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return out
+}
+
+// dotEnvFound reports whether a .env exists near the working directory. It is
+// used only to decide whether to print the setup hint.
+func dotEnvFound() bool {
+	dir, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	return false
 }

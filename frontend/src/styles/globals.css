@@ -1,0 +1,97 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: var(--void);
+    color: var(--bone);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    min-height: 100%;
+  }
+
+  /* Numbers, labels, nav, buttons and prices are mono. Prose is Inter. */
+  :where(button, label, th, code, kbd, samp) {
+    font-family: var(--font-mono), ui-monospace, monospace;
+  }
+
+  :where(h1, h2, h3, h4) {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+}
+
+@layer components {
+  .uts-container {
+    width: 100%;
+    max-width: var(--container);
+    margin-inline: auto;
+    padding-inline: var(--gutter);
+  }
+
+  /* Section rhythm: 48px mobile, 80px desktop */
+  .uts-section {
+    padding-block: 48px;
+  }
+
+  @media (min-width: 768px) {
+    .uts-section {
+      padding-block: 80px;
+    }
+  }
+
+  /* The signature motif: layer-line stripes */
+  .uts-layers {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      var(--line) 0px,
+      var(--line) 1px,
+      transparent 1px,
+      transparent 6px
+    );
+  }
+
+  .uts-well {
+    background-color: var(--panel-2);
+  }
+
+  /* Skeleton shimmer, in the shape of the content it replaces */
+  .uts-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      var(--panel) 0%,
+      var(--panel-2) 40%,
+      var(--panel) 80%
+    );
+    background-size: 300% 100%;
+    animation: uts-shimmer 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes uts-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -20% 0;
+  }
+}

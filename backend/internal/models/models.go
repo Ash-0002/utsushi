@@ -78,6 +78,8 @@ type Media struct {
 
 // ProductFilter is the parsed, validated form of the /products query string.
 type ProductFilter struct {
+	// IDs serves the cart, which stores product ids rather than slugs.
+	IDs           []string
 	CategorySlugs []string
 	Materials     []string
 	Colour        string

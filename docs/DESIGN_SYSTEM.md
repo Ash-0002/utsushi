@@ -24,7 +24,7 @@ Defined once in `frontend/src/styles/tokens.css`, mirrored into
   --second:      #5AC8E8;  /* cyan: PETG, secondary */
   --bone:        #E8E8E3;  /* body text */
   --muted:       #9D9E96;  /* secondary text */
-  --dim:         #7E8078;  /* labels, meta */
+  --dim:         #878980;  /* labels, meta */
   --radius:      4px;
   --radius-lg:   8px;
 }

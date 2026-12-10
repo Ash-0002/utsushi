@@ -1,0 +1,57 @@
+/*
+ * Layer Lines — the single source of truth for colour, radius and rhythm.
+ * Mirrored into tailwind.config.ts. Never hardcode a hex in a component.
+ * Swapping the direction (Amber Workshop, Blueprint, Paper Grid, Clean Room)
+ * is this file and nothing else.
+ */
+
+:root {
+  /* Surfaces */
+  --void: #0c0d0f; /* page ground */
+  --panel: #16181c; /* cards, header */
+  --panel-2: #1d2025; /* image wells */
+  --band: #101216; /* alternating sections */
+
+  /* Lines */
+  --line: #26292f; /* hairlines */
+  --line-2: #3a3e45; /* interactive borders */
+
+  /* Accents */
+  --accent: #c6f24e; /* lime: price, CTA, focus */
+  --accent-ink: #0c0d0f; /* text on accent */
+  --second: #5ac8e8; /* cyan: PETG, secondary */
+
+  /* Text */
+  --bone: #e8e8e3; /* body text */
+  --muted: #9d9e96; /* secondary text */
+  --dim: #878980; /* labels, meta */
+
+  /* Geometry */
+  --radius: 4px;
+  --radius-lg: 8px;
+
+  /* Layout */
+  --container: 1240px;
+  --gutter: 16px;
+  --gutter-lg: 40px;
+
+  /* Motion — 150–250ms, transform and opacity only */
+  --dur: 180ms;
+  --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+@media (min-width: 768px) {
+  :root {
+    --gutter: var(--gutter-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
