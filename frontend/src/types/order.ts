@@ -1,0 +1,72 @@
+/** Order DTOs. Shapes mirror docs/API_FLOW.md exactly. */
+
+export interface OrderItem {
+  id?: string;
+  productId?: string;
+  variantId?: string;
+  productName: string;
+  colour?: string;
+  material?: string;
+  unitPricePaise: number;
+  quantity: number;
+  lineTotalPaise: number;
+}
+
+export interface OrderEvent {
+  fromStatus?: string | null;
+  toStatus: string;
+  note?: string | null;
+  createdAt: string;
+}
+
+export type OrderStatus =
+  | 'received' | 'queued' | 'printing' | 'packed'
+  | 'shipped' | 'delivered' | 'cancelled';
+
+export type PaymentStatus = 'pending' | 'paid' | 'refunded' | 'failed';
+
+/** What POST /orders returns. */
+export interface CreatedOrder {
+  orderNumber: string;
+  subtotalPaise: number;
+  shippingPaise: number;
+  totalPaise: number;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  dispatchBy?: string | null;
+  items: OrderItem[];
+  /** Empty when the shop has not set a WhatsApp number yet. */
+  whatsappUrl: string;
+}
+
+/** What GET /orders/:orderNumber returns. Address and email are stripped. */
+export interface TrackedOrder {
+  orderNumber: string;
+  customerName: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  subtotalPaise: number;
+  shippingPaise: number;
+  totalPaise: number;
+  dispatchBy?: string | null;
+  items: OrderItem[];
+  events?: OrderEvent[];
+  createdAt: string;
+}
+
+/** The request body. Deliberately carries no prices. */
+export interface NewOrderRequest {
+  customer: {
+    name: string;
+    phone: string;
+    email?: string;
+    addressLine1: string;
+    addressLine2?: string;
+    city: string;
+    state: string;
+    pincode: string;
+  };
+  items: { productId: string; variantId: string; quantity: number }[];
+  note?: string;
+  channel: 'whatsapp' | 'web';
+}

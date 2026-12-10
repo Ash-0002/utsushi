@@ -1,0 +1,333 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createOrder, getProductsByIds } from '@/lib/api-client';
+import { EMPTY_CART, readCart, subscribeCart, writeCart } from '@/lib/cart';
+import { formatPaise, linePaise, sumPaise, unitPaise } from '@/lib/money';
+import { validateCheckout, type CheckoutFields, type FieldErrors } from '@/lib/validation';
+import { EmptyState } from '@/components/storefront';
+import { Button, Input, Skeleton } from '@/components/ui';
+import type { ApiErrorBody, Cart, Product, Variant } from '@/types';
+
+const EMPTY_FIELDS: CheckoutFields = {
+  name: '', phone: '', email: '', addressLine1: '', addressLine2: '',
+  city: '', state: '', pincode: '', note: '',
+};
+
+interface PricedLine {
+  key: string;
+  quantity: number;
+  product: Product;
+  variant: Variant;
+  unitPaise: number;
+  linePaise: number;
+}
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  const [cart, setCart] = useState<Cart>(EMPTY_CART);
+  const [products, setProducts] = useState<Product[] | null>(null);
+  const [fields, setFields] = useState<CheckoutFields>(EMPTY_FIELDS);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState<ApiErrorBody | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  /*
+   * One key per cart, held for the life of the page. Retrying after a network
+   * failure reuses it, so a flaky connection cannot produce two orders.
+   */
+  const [idempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `uts-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+
+  useEffect(() => {
+    setCart(readCart());
+    setReady(true);
+    return subscribeCart(setCart);
+  }, []);
+
+  const idKey = useMemo(
+    () => [...new Set(cart.lines.map((l) => l.productId))].sort().join(','),
+    [cart.lines],
+  );
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!idKey) {
+      setProducts([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const result = await getProductsByIds(idKey.split(','));
+      if (cancelled) return;
+      if (result.ok) setProducts(result.data);
+      else {
+        setProducts([]);
+        setFormError(result.error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [idKey, ready]);
+
+  // Prices come from the catalogue every time; the cart stores none.
+  const lines = useMemo<PricedLine[]>(() => {
+    if (!products) return [];
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const out: PricedLine[] = [];
+    for (const line of cart.lines) {
+      const product = byId.get(line.productId);
+      if (!product) continue;
+      const variant = product.variants.find((v) => v.id === line.variantId);
+      if (!variant) continue;
+      const unit = unitPaise(product.pricePaise, variant.priceDeltaPaise);
+      out.push({
+        key: `${line.productId}:${line.variantId}`,
+        quantity: line.quantity,
+        product,
+        variant,
+        unitPaise: unit,
+        linePaise: linePaise(unit, line.quantity),
+      });
+    }
+    return out;
+  }, [cart.lines, products]);
+
+  const subtotal = useMemo(() => sumPaise(lines.map((l) => l.linePaise)), [lines]);
+  const longestLead = useMemo(
+    () => lines.reduce((max, l) => Math.max(max, l.product.leadTimeDays), 0),
+    [lines],
+  );
+
+  const set = useCallback(
+    (key: keyof CheckoutFields) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const value = e.target.value;
+      setFields((prev) => ({ ...prev, [key]: value }));
+      setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+    },
+    [],
+  );
+
+  const onSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setFormError(null);
+
+      const found = validateCheckout(fields);
+      if (lines.length === 0) found.items = 'Your cart is empty.';
+      setErrors(found);
+      if (Object.keys(found).length > 0) {
+        const first = Object.keys(found)[0];
+        if (first && first !== 'items') {
+          document.getElementById(`co-${first.toLowerCase()}`)?.focus();
+        }
+        return;
+      }
+
+      setSubmitting(true);
+      const result = await createOrder(
+        {
+          customer: {
+            name: fields.name.trim(),
+            phone: fields.phone.trim(),
+            email: fields.email.trim() || undefined,
+            addressLine1: fields.addressLine1.trim(),
+            addressLine2: fields.addressLine2.trim() || undefined,
+            city: fields.city.trim(),
+            state: fields.state.trim(),
+            pincode: fields.pincode.trim(),
+          },
+          items: cart.lines.map((l) => ({
+            productId: l.productId,
+            variantId: l.variantId,
+            quantity: l.quantity,
+          })),
+          note: fields.note.trim() || undefined,
+          channel: 'whatsapp',
+        },
+        idempotencyKey,
+      );
+      setSubmitting(false);
+
+      if (!result.ok) {
+        if (result.error.fields) {
+          // Server field keys look like items.0.variantId; surface those at
+          // the top rather than attaching them to an input that does not exist.
+          const mapped: FieldErrors = {};
+          for (const [k, v] of Object.entries(result.error.fields)) {
+            if (k in EMPTY_FIELDS) mapped[k as keyof CheckoutFields] = v;
+            else mapped.items = v;
+          }
+          setErrors(mapped);
+        }
+        setFormError(result.error);
+        return;
+      }
+
+      /*
+       * The order exists in the database before WhatsApp opens, so nothing is
+       * lost if the customer never sends the message. Hand the result to the
+       * confirmation page, clear the cart, then open WhatsApp.
+       */
+      try {
+        sessionStorage.setItem(`uts_order_${result.data.orderNumber}`, JSON.stringify(result.data));
+      } catch {
+        /* a full or disabled sessionStorage must not block the order */
+      }
+      writeCart(EMPTY_CART);
+      router.push(`/order/${result.data.orderNumber}`);
+      if (result.data.whatsappUrl) window.location.href = result.data.whatsappUrl;
+    },
+    [cart.lines, fields, idempotencyKey, lines.length, router],
+  );
+
+  if (!ready || products === null) {
+    return (
+      <div className="uts-container uts-section">
+        <Skeleton className="h-10 w-56" />
+        <div className="mt-8 grid gap-4">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      </div>
+    );
+  }
+
+  if (lines.length === 0) {
+    return (
+      <div className="uts-container uts-section">
+        <h1 className="font-mono text-sm tracking-widest text-dim">CHECKOUT</h1>
+        <EmptyState
+          title="There is nothing to check out"
+          body="Your cart is empty. Have a look at what is on the printer this week."
+          action={{ href: '/shop', label: 'Browse the shop' }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="uts-container uts-section">
+      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Checkout</h1>
+      <ol className="mt-4 flex flex-wrap items-center gap-3 font-mono text-[11px] tracking-widest text-dim">
+        <li className="text-accent">01 CART</li>
+        <li aria-hidden="true" className="h-px w-7 bg-line-2" />
+        <li className="text-accent">02 DELIVERY</li>
+        <li aria-hidden="true" className="h-px w-7 bg-line" />
+        <li>03 CONFIRMED</li>
+      </ol>
+
+      <form onSubmit={onSubmit} noValidate className="mt-10 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="rounded-lg border border-line bg-panel">
+          <h2 className="border-b border-line px-5 py-3 font-mono text-[11px] tracking-widest text-dim">
+            WHERE IS IT GOING
+          </h2>
+          <div className="grid gap-4 p-5 sm:grid-cols-2">
+            <Input id="co-name" label="Full name" value={fields.name}
+              onChange={set('name')} autoComplete="name" error={errors.name} />
+            <Input id="co-phone" label="WhatsApp number" value={fields.phone}
+              onChange={set('phone')} inputMode="tel" autoComplete="tel"
+              hint="We send order updates here." error={errors.phone} />
+            <div className="sm:col-span-2">
+              <Input id="co-address1" label="Address" value={fields.addressLine1}
+                onChange={set('addressLine1')} autoComplete="address-line1"
+                error={errors.addressLine1} />
+            </div>
+            <div className="sm:col-span-2">
+              <Input id="co-address2" label="Flat, floor, landmark (optional)"
+                value={fields.addressLine2} onChange={set('addressLine2')}
+                autoComplete="address-line2" />
+            </div>
+            <Input id="co-pincode" label="Pincode" value={fields.pincode}
+              onChange={set('pincode')} inputMode="numeric" autoComplete="postal-code"
+              error={errors.pincode} />
+            <Input id="co-city" label="City" value={fields.city}
+              onChange={set('city')} autoComplete="address-level2" error={errors.city} />
+            <Input id="co-state" label="State" value={fields.state}
+              onChange={set('state')} autoComplete="address-level1" error={errors.state} />
+            <Input id="co-email" label="Email (optional)" value={fields.email}
+              onChange={set('email')} type="email" autoComplete="email" error={errors.email} />
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <label htmlFor="co-note" className="font-mono text-2xs font-bold uppercase text-muted">
+                Anything we should know (optional)
+              </label>
+              <textarea
+                id="co-note"
+                value={fields.note}
+                onChange={set('note')}
+                rows={2}
+                className="w-full rounded border border-line-2 bg-panel px-3 py-2 text-sm text-bone outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+            </div>
+          </div>
+        </section>
+
+        <aside className="grid content-start gap-4">
+          <section className="rounded-lg border border-line bg-panel">
+            <h2 className="border-b border-line px-5 py-3 font-mono text-[11px] tracking-widest text-dim">
+              ORDER
+            </h2>
+            <ul className="divide-y divide-line">
+              {lines.map((l) => (
+                <li key={l.key} className="flex gap-3 px-5 py-3 text-sm">
+                  <span className="font-mono text-xs text-dim">{l.quantity}&times;</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{l.product.name}</span>
+                    <span className="block font-mono text-[10px] tracking-wide text-dim">
+                      {l.variant.colourName.toUpperCase()}
+                    </span>
+                  </span>
+                  <span className="font-mono text-xs">{formatPaise(l.linePaise)}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="space-y-2 border-t border-line px-5 py-4 text-sm">
+              <div className="flex items-baseline justify-between">
+                <span className="text-muted">Subtotal</span>
+                <span className="font-mono text-bone">{formatPaise(subtotal)}</span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-muted">Shipping</span>
+                <span className="text-xs text-dim">confirmed on WhatsApp</span>
+              </div>
+            </div>
+          </section>
+
+          <p className="rounded border border-line border-l-2 border-l-accent bg-panel px-4 py-3 text-xs leading-relaxed text-muted">
+            Longest print in this order:{' '}
+            {longestLead > 0 ? `${longestLead} ${longestLead === 1 ? 'day' : 'days'}` : 'made to order'}.
+            Everything ships together in one parcel.
+          </p>
+
+          {errors.items ? (
+            <p role="alert" className="rounded border border-line bg-panel px-4 py-3 text-xs text-bone">
+              {errors.items}
+            </p>
+          ) : null}
+
+          {formError && !formError.fields ? (
+            <p role="alert" className="rounded border border-line bg-panel px-4 py-3 text-xs text-bone">
+              {formError.message}
+            </p>
+          ) : null}
+
+          <Button type="submit" variant="primary" disabled={submitting} className="h-14 w-full">
+            {submitting ? 'PLACING ORDER…' : 'SEND ORDER ON WHATSAPP'}
+          </Button>
+
+          <p className="text-xs leading-relaxed text-dim">
+            This opens WhatsApp with your items, address and total already written. We confirm,
+            send a UPI QR, and the print starts once it clears. No payment is taken on this page.
+          </p>
+        </aside>
+      </form>
+    </div>
+  );
+}

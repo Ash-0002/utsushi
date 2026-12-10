@@ -10,11 +10,14 @@ import type {
   ApiErrorBody,
   ApiErrorEnvelope,
   Category,
+  CreatedOrder,
   Envelope,
+  NewOrderRequest,
   PageMeta,
   Product,
   ProductDetail,
   ProductQuery,
+  TrackedOrder,
 } from '@/types';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
@@ -102,6 +105,14 @@ async function request<T>(
     return { ok: false, error: networkError(err) };
   }
 
+  return readEnvelope<T>(response);
+}
+
+/**
+ * Parses the shared response envelope. Extracted so reads and writes cannot
+ * drift apart in how they report an error.
+ */
+async function readEnvelope<T>(response: Response): Promise<ApiResult<T>> {
   const requestId = response.headers.get('X-Request-Id');
 
   let body: unknown = null;
@@ -180,4 +191,53 @@ export async function getProductsByIds(
     signal: options.signal,
     timeoutMs: options.timeoutMs,
   });
+}
+
+/**
+ * POST /api/v1/orders.
+ *
+ * The body carries product ids, variant ids and quantities. It carries no
+ * prices: the server recomputes every amount, and a price sent here would be
+ * ignored. The idempotency key makes a double-tapped button produce one
+ * order rather than two, so the caller must reuse the same key when retrying
+ * the same cart.
+ */
+export async function createOrder(
+  body: NewOrderRequest,
+  idempotencyKey: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<CreatedOrder>> {
+  const url = `${API_BASE_URL}${API_PREFIX}/orders`;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    return { ok: false, error: networkError(err) };
+  }
+  return readEnvelope<CreatedOrder>(response);
+}
+
+/** GET /api/v1/orders/:orderNumber. The phone must match or the API 404s. */
+export function trackOrder(
+  orderNumber: string,
+  phone: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<TrackedOrder>> {
+  return request<TrackedOrder>(
+    `/orders/${encodeURIComponent(orderNumber)}`,
+    { phone },
+    options,
+  );
 }
