@@ -6,8 +6,8 @@
 
 @layer base {
   html {
-    background-color: var(--void);
-    color: var(--bone);
+    background-color: rgb(var(--void));
+    color: rgb(var(--bone));
     -webkit-text-size-adjust: 100%;
   }
 
@@ -30,13 +30,13 @@
   }
 
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid rgb(var(--accent));
     outline-offset: 2px;
   }
 
   ::selection {
-    background: var(--accent);
-    color: var(--accent-ink);
+    background: rgb(var(--accent));
+    color: rgb(var(--accent-ink));
   }
 }
 
@@ -63,24 +63,24 @@
   .uts-layers {
     background-image: repeating-linear-gradient(
       to bottom,
-      var(--line) 0px,
-      var(--line) 1px,
+      rgb(var(--line)) 0px,
+      rgb(var(--line)) 1px,
       transparent 1px,
       transparent 6px
     );
   }
 
   .uts-well {
-    background-color: var(--panel-2);
+    background-color: rgb(var(--panel-2));
   }
 
   /* Skeleton shimmer, in the shape of the content it replaces */
   .uts-shimmer {
     background-image: linear-gradient(
       90deg,
-      var(--panel) 0%,
-      var(--panel-2) 40%,
-      var(--panel) 80%
+      rgb(var(--panel)) 0%,
+      rgb(var(--panel-2)) 40%,
+      rgb(var(--panel)) 80%
     );
     background-size: 300% 100%;
     animation: uts-shimmer 1.4s ease-in-out infinite;

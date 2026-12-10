@@ -11,7 +11,7 @@
   },
   "overrides": [
     {
-      "files": ["src/lib/api-client.ts"],
+      "files": ["src/lib/api-client.ts", "src/lib/admin-api.ts"],
       "rules": { "no-restricted-globals": "off" }
     }
   ]

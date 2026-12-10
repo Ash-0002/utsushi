@@ -11,12 +11,14 @@ import type {
   ApiErrorEnvelope,
   Category,
   CreatedOrder,
+  CreatedQuote,
   Envelope,
   NewOrderRequest,
   PageMeta,
   Product,
   ProductDetail,
   ProductQuery,
+  QuoteSubmission,
   TrackedOrder,
 } from '@/types';
 
@@ -240,4 +242,41 @@ export function trackOrder(
     { phone },
     options,
   );
+}
+
+/**
+ * POST /api/v1/quotes — the custom print request.
+ *
+ * multipart/form-data rather than JSON because the documented handler reads
+ * form fields; a model file will ride along on the same request once
+ * POST /uploads/sign exists.
+ */
+export async function createQuote(
+  input: QuoteSubmission,
+  options: RequestOptions = {},
+): Promise<ApiResult<CreatedQuote>> {
+  const form = new FormData();
+  form.set('name', input.name);
+  form.set('phone', input.phone);
+  form.set('description', input.description);
+  form.set('material', input.material);
+  form.set('finish', input.finish);
+  form.set('quantity', String(input.quantity));
+  if (input.colourName) form.set('colourName', input.colourName);
+  if (input.neededBy) form.set('neededBy', input.neededBy);
+  if (input.fileKey) form.set('fileKey', input.fileKey);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${API_PREFIX}/quotes`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: form,
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? 12000),
+    });
+  } catch (err) {
+    return { ok: false, error: networkError(err) };
+  }
+  return readEnvelope<CreatedQuote>(response);
 }

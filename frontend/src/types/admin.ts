@@ -1,0 +1,246 @@
+/**
+ * Admin DTOs. These mirror the admin section of docs/API_FLOW.md.
+ *
+ * Fields the contract does not pin down exactly (the dashboard aggregate, the
+ * payment reference) are optional here, so a backend that ships a slightly
+ * thinner payload renders instead of crashing.
+ */
+
+import type {
+  Material,
+  Media,
+  MediaKind,
+  OrderEvent,
+  OrderItem,
+  OrderStatus,
+  PageMeta,
+  PaymentStatus,
+  Product,
+  ProductStatus,
+  Variant,
+} from '@/types';
+
+/* ------------------------------------------------------------------- auth */
+
+export type AdminRole = 'owner';
+
+/** GET /admin/auth/me */
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  role: AdminRole | string;
+}
+
+export interface LoginBody {
+  email: string;
+  password: string;
+}
+
+/* -------------------------------------------------------------- dashboard */
+
+export interface DashboardRevenue {
+  todayPaise: number;
+  weekPaise: number;
+}
+
+export interface LowAvailabilityVariant {
+  productId: string;
+  productName: string;
+  variantId: string;
+  colourName: string;
+  colourHex: string;
+}
+
+/** GET /admin/dashboard */
+export interface AdminDashboard {
+  /** Keyed by order status. A status with no orders may be absent. */
+  orderCounts: Partial<Record<OrderStatus, number>>;
+  revenue: DashboardRevenue;
+  newQuotes: number;
+  /** The five oldest orders that are not shipped, delivered or cancelled. */
+  oldestUnfulfilled: AdminOrderListItem[];
+  lowAvailabilityVariants?: LowAvailabilityVariant[];
+}
+
+/* ----------------------------------------------------------------- orders */
+
+export interface AdminOrderListItem {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  phone: string;
+  city?: string;
+  itemCount?: number;
+  subtotalPaise?: number;
+  shippingPaise?: number;
+  totalPaise: number;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  dispatchBy?: string | null;
+  createdAt: string;
+}
+
+/** GET /admin/orders/:id — items, events and the full address. */
+export interface AdminOrderDetail extends AdminOrderListItem {
+  email?: string | null;
+  addressLine1: string;
+  addressLine2?: string | null;
+  state: string;
+  pincode: string;
+  paymentMethod?: string;
+  paymentRef?: string | null;
+  channel?: string;
+  customerNote?: string | null;
+  adminNote?: string | null;
+  items: OrderItem[];
+  events: OrderEvent[];
+  updatedAt?: string;
+}
+
+export interface OrderListQuery {
+  status?: OrderStatus | '';
+  paymentStatus?: PaymentStatus | '';
+  /** Order number or phone. */
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+/** PATCH /admin/orders/:id/status */
+export interface StatusChangeBody {
+  to: OrderStatus;
+  note?: string;
+}
+
+/** PATCH /admin/orders/:id/payment */
+export interface PaymentChangeBody {
+  paymentStatus: PaymentStatus;
+  paymentRef?: string;
+}
+
+/* --------------------------------------------------------------- products */
+
+/** GET /admin/products[/:id] — the catalogue record, soft-deletes included. */
+export interface AdminProduct extends Product {
+  deletedAt?: string | null;
+}
+
+export interface ProductListQuery {
+  status?: ProductStatus | '';
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface VariantWrite {
+  id?: string;
+  colourName: string;
+  colourHex: string;
+  priceDeltaPaise: number;
+  isAvailable: boolean;
+  position: number;
+}
+
+export interface MediaWrite {
+  id?: string;
+  url: string;
+  alt: string;
+  kind: MediaKind;
+  position: number;
+}
+
+/**
+ * POST /admin/products and PATCH /admin/products/:id.
+ * Every amount is integer paise; the form converts the rupees an admin types
+ * at the edge of the form, never here.
+ */
+export interface ProductWrite {
+  name: string;
+  slug: string;
+  categoryId: string | null;
+  description: string;
+  material: Material;
+  layerHeightMm: number;
+  weightG: number;
+  printTimeMinutes: number;
+  dimensionsMm: string;
+  heatLimitC: number | null;
+  pricePaise: number;
+  compareAtPaise: number | null;
+  leadTimeDays: number;
+  isMadeToOrder: boolean;
+  status: ProductStatus;
+  position: number;
+  variants: VariantWrite[];
+  media: MediaWrite[];
+}
+
+/* ------------------------------------------------------------- categories */
+
+export interface CategoryWrite {
+  name: string;
+  slug: string;
+  description: string;
+  position: number;
+  isActive: boolean;
+}
+
+/* --------------------------------------------------------------- settings */
+
+export const SETTING_KEYS = [
+  'whatsapp_number',
+  'upi_vpa',
+  'upi_payee_name',
+  'flat_shipping_paise',
+  'free_shipping_threshold_paise',
+  'dispatch_days_min',
+  'dispatch_days_max',
+  'shop_announcement',
+  'accepting_orders',
+] as const;
+
+export type SettingKey = (typeof SETTING_KEYS)[number];
+
+/**
+ * The settings table is TEXT/TEXT, so every value arrives as a string and is
+ * parsed by whoever reads it. PUT takes a partial map; unknown keys are 422.
+ */
+export type AdminSettings = Partial<Record<SettingKey, string>>;
+
+/* ----------------------------------------------------------------- quotes */
+
+export type QuoteStatus = 'new' | 'quoted' | 'accepted' | 'declined' | 'expired';
+
+export type QuoteFinish = 'draft' | 'standard' | 'fine';
+
+export interface AdminQuote {
+  id: string;
+  reference: string;
+  name: string;
+  phone: string;
+  email?: string | null;
+  description: string;
+  material: Material | 'unsure';
+  colourName?: string | null;
+  finish: QuoteFinish;
+  quantity: number;
+  neededBy?: string | null;
+  fileName?: string | null;
+  /** Presigned GET URL, valid fifteen minutes. Detail responses only. */
+  fileUrl?: string | null;
+  fileSizeBytes?: number | null;
+  status: QuoteStatus;
+  quotedPricePaise?: number | null;
+  adminNote?: string | null;
+  createdAt: string;
+}
+
+export interface QuoteWrite {
+  status: QuoteStatus;
+  quotedPricePaise?: number | null;
+  adminNote?: string;
+}
+
+/* Re-exported so admin screens have one import for their shapes. */
+export type { Media, OrderEvent, OrderItem, PageMeta, Variant };

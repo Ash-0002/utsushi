@@ -1,0 +1,193 @@
+/**
+ * /admin/orders/[id] — one order: items, the full address, the audit log, and
+ * the two controls that change anything (status and payment).
+ */
+
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { buttonClasses } from '@/components/ui';
+import { formatPaise } from '@/lib/money';
+import { getOrder } from '@/lib/admin-api';
+import {
+  DetailRow,
+  ErrorPanel,
+  LoadingRows,
+  OrderPaymentControl,
+  OrderStatusControl,
+  OrderStatusPill,
+  OrderTimeline,
+  PageHeader,
+  Panel,
+  PaymentStatusPill,
+  formatDay,
+  formatWhen,
+} from '@/components/admin';
+import type { AdminOrderDetail } from '@/types/admin';
+import type { ApiErrorBody } from '@/types';
+
+export default function AdminOrderDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = typeof params?.id === 'string' ? params.id : '';
+
+  const [order, setOrder] = useState<AdminOrderDetail | null>(null);
+  const [error, setError] = useState<ApiErrorBody | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  /* A PATCH response is merged rather than swapped in: if the backend answers
+   * a status change with a thinner payload than the detail read, the address
+   * and items on screen must not vanish. */
+  const applyUpdate = useCallback((next: AdminOrderDetail) => {
+    setOrder((prev) => (prev ? { ...prev, ...next } : next));
+  }, []);
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      const result = await getOrder(id);
+      if (cancelled) return;
+      setLoading(false);
+      if (result.ok) setOrder(result.data);
+      else setError(result.error);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, attempt]);
+
+  return (
+    <>
+      <PageHeader
+        title={order ? order.orderNumber : 'Order'}
+        subtitle={order ? `Placed ${formatWhen(order.createdAt)}` : undefined}
+        actions={
+          <Link href="/admin/orders" className={buttonClasses('quiet', 'md')}>
+            Back to queue
+          </Link>
+        }
+      />
+
+      {loading ? (
+        <LoadingRows rows={6} />
+      ) : error ? (
+        <ErrorPanel error={error} what="load this order" onRetry={retry} />
+      ) : !order ? (
+        <ErrorPanel
+          error={{ code: 'NOT_FOUND', message: 'This order does not exist.' }}
+          what="load this order"
+        />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <Panel title="Summary">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <OrderStatusPill status={order.status} />
+                <PaymentStatusPill status={order.paymentStatus} />
+                {order.channel ? (
+                  <span className="font-mono text-2xs uppercase tracking-[0.1em] text-dim">
+                    via {order.channel}
+                  </span>
+                ) : null}
+              </div>
+              <DetailRow label="Total">
+                <span className="font-mono tabular-nums text-accent">
+                  {formatPaise(order.totalPaise)}
+                </span>
+              </DetailRow>
+              <DetailRow label="Subtotal">
+                <span className="font-mono tabular-nums">
+                  {formatPaise(order.subtotalPaise ?? 0)}
+                </span>
+              </DetailRow>
+              <DetailRow label="Shipping">
+                <span className="font-mono tabular-nums">
+                  {formatPaise(order.shippingPaise ?? 0)}
+                </span>
+              </DetailRow>
+              <DetailRow label="Dispatch by">{formatDay(order.dispatchBy)}</DetailRow>
+              {order.paymentRef ? (
+                <DetailRow label="Payment ref">
+                  <span className="font-mono">{order.paymentRef}</span>
+                </DetailRow>
+              ) : null}
+            </Panel>
+
+            <Panel title="Items">
+              <ul className="flex flex-col gap-3">
+                {order.items.map((item, index) => (
+                  <li
+                    key={item.id ?? `${item.productName}-${index}`}
+                    className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line pb-3 last:border-b-0 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm text-bone">{item.productName}</p>
+                      <p className="font-mono text-2xs uppercase text-dim">
+                        {[item.material, item.colour].filter(Boolean).join(' · ') || '—'}
+                      </p>
+                    </div>
+                    <p className="font-mono text-xs tabular-nums text-muted">
+                      {item.quantity} × {formatPaise(item.unitPricePaise)}
+                    </p>
+                    <p className="font-mono text-sm tabular-nums text-bone">
+                      {formatPaise(item.lineTotalPaise)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+
+            <Panel title="Customer and address">
+              <DetailRow label="Name">{order.customerName}</DetailRow>
+              <DetailRow label="Phone">
+                <a
+                  href={`tel:${order.phone}`}
+                  className="font-mono text-accent underline-offset-4 hover:underline"
+                >
+                  {order.phone}
+                </a>
+              </DetailRow>
+              {order.email ? (
+                <DetailRow label="Email">
+                  <span className="break-all">{order.email}</span>
+                </DetailRow>
+              ) : null}
+              <DetailRow label="Address">
+                <span className="whitespace-pre-line">
+                  {[
+                    order.addressLine1,
+                    order.addressLine2,
+                    `${order.city}, ${order.state}`,
+                    order.pincode,
+                  ]
+                    .filter(Boolean)
+                    .join('\n')}
+                </span>
+              </DetailRow>
+              {order.customerNote ? (
+                <DetailRow label="Customer note">{order.customerNote}</DetailRow>
+              ) : null}
+              {order.adminNote ? <DetailRow label="Admin note">{order.adminNote}</DetailRow> : null}
+            </Panel>
+
+            <Panel title="Timeline" description="order_events — the only audit log we build.">
+              <OrderTimeline events={order.events} />
+            </Panel>
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-4">
+            <OrderStatusControl order={order} onUpdated={applyUpdate} />
+            <OrderPaymentControl order={order} onUpdated={applyUpdate} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
