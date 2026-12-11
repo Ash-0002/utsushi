@@ -11,10 +11,11 @@ import {
   subscribeCart,
 } from '@/lib/cart';
 import { formatPaise, linePaise, sumPaise, unitPaise } from '@/lib/money';
+import { freeShippingProgress, getShopConfig } from '@/lib/shop-config';
 import { leadTimeLabel, primaryMedia } from '@/lib/specs';
 import { EmptyState, ProductMedia } from '@/components/storefront';
 import { Button, Skeleton, buttonClasses } from '@/components/ui';
-import type { ApiErrorBody, Cart, Product, Variant } from '@/types';
+import type { ApiErrorBody, Cart, Product, ShopConfig, Variant } from '@/types';
 
 interface PricedLine {
   key: string;
@@ -30,11 +31,29 @@ export default function CartPage() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [error, setError] = useState<ApiErrorBody | null>(null);
   const [ready, setReady] = useState(false);
+  const [shopConfig, setShopConfig] = useState<ShopConfig | null>(null);
 
   useEffect(() => {
     setCart(readCart());
     setReady(true);
     return subscribeCart(setCart);
+  }, []);
+
+  /*
+   * The free-delivery threshold comes from the shop settings, the same row the
+   * server uses to price shipping. Read here rather than written into the
+   * bundle, so this page cannot promise a discount checkout will not give.
+   * A failed read leaves it null and the cart simply says nothing about
+   * delivery being free.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    void getShopConfig().then((config) => {
+      if (!cancelled) setShopConfig(config);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   /*
@@ -95,6 +114,11 @@ export default function CartPage() {
         ),
       ),
     [lines],
+  );
+
+  const freeShipping = useMemo(
+    () => freeShippingProgress(subtotalPaise, shopConfig),
+    [subtotalPaise, shopConfig],
   );
 
   const setQuantity = useCallback((productId: string, variantId: string, quantity: number) => {
@@ -233,9 +257,29 @@ export default function CartPage() {
                     {formatPaise(subtotalPaise)}
                   </span>
                 </div>
-                <p className="mt-3 text-sm text-muted">
-                  Shipping is added at checkout, and the shop confirms every price before the order
-                  is accepted.
+                {/* aria-live: the shortfall changes as quantities change, and a
+                    screen reader user should hear it without re-reading the page. */}
+                <p className="mt-3 text-sm" aria-live="polite">
+                  {freeShipping === null ? (
+                    <span className="text-muted">
+                      Shipping is added at checkout, and the shop confirms every price before the
+                      order is accepted.
+                    </span>
+                  ) : freeShipping.qualifies ? (
+                    <span className="text-accent">
+                      Free delivery on this order. The shop still confirms every price before the
+                      order is accepted.
+                    </span>
+                  ) : (
+                    <span className="text-muted">
+                      <span className="font-mono text-bone">
+                        {formatPaise(freeShipping.remainingPaise)} more
+                      </span>{' '}
+                      for free delivery — it is free on orders of{' '}
+                      {formatPaise(freeShipping.thresholdPaise)} or more. Otherwise shipping is
+                      added at checkout.
+                    </span>
+                  )}
                 </p>
                 <Link href="/checkout" className={`${buttonClasses('primary', 'lg')} mt-5 w-full`}>
                   Checkout

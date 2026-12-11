@@ -37,7 +37,6 @@ import type { ApiErrorBody, ApiErrorEnvelope, Category, Envelope, PageMeta } fro
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
 
-const API_PREFIX = '/api/v1';
 const ADMIN_PREFIX = '/api/v1/admin';
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -457,31 +456,8 @@ export function putSettings(patch: AdminSettings): Promise<ApiResult<AdminSettin
 
 /* ------------------------------------------------------------------ media */
 
-/**
- * POST /api/v1/uploads/sign with purpose=product_image. Public path, admin
- * token required for this purpose, so it goes through the same cookie client
- * but sits outside /admin.
- */
-export async function signProductImage(input: {
-  filename: string;
-  contentType: string;
-  sizeBytes: number;
-}): Promise<ApiResult<{ uploadUrl: string; key: string; publicUrl?: string }>> {
-  const url = `${API_BASE_URL}${API_PREFIX}/uploads/sign`;
-  let response: Response;
-  try {
-    // Signing needs the admin cookie, so it cannot go through the storefront
-    // client.
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({ ...input, purpose: 'product_image' }),
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return { ok: false, error: networkError(err) };
-  }
-  return readEnvelope<{ uploadUrl: string; key: string; publicUrl?: string }>(response);
-}
+// Product images are entered as URLs in the product form. There is no upload
+// helper here on purpose: POST /api/v1/uploads/sign does not exist yet (see
+// docs/STORAGE_AND_MEDIA.md), and a helper that calls a route returning 404
+// is worse than no helper, because the next person to wire a file picker
+// would spend an afternoon on it before finding out.

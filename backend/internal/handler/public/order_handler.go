@@ -90,6 +90,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		"dispatchBy":    o.DispatchBy,
 		"items":         o.Items,
 		"whatsappUrl":   created.WhatsAppURL,
+		"upiUri":        created.UPIURI,
 	})
 }
 
@@ -114,8 +115,11 @@ func (h *OrderHandler) fail(c *gin.Context, op string, err error) {
 		response.ValidationFailed(c, fe.Fields)
 	case errors.Is(err, service.ErrNotFound):
 		response.NotFound(c, "We could not find that order. Check the number and phone.")
+	case errors.Is(err, service.ErrOrdersClosed):
+		response.ConflictCode(c, response.CodeOrdersClosed,
+			"We have paused new orders for the moment. Nothing was charged.")
 	case errors.Is(err, service.ErrConflict):
-		response.Conflict(c, "The shop is not accepting orders right now.")
+		response.Conflict(c, "That clashed with the current state. Try again.")
 	default:
 		h.log.Error(op+" failed",
 			"request_id", middleware.RequestIDOf(c),

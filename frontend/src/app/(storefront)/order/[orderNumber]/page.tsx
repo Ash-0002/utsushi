@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { use, useEffect, useState } from 'react';
 import { formatPaise } from '@/lib/money';
 import { Skeleton, buttonClasses } from '@/components/ui';
+import { UpiPayment } from '@/components/storefront/UpiPayment';
 import type { CreatedOrder } from '@/types';
 
 /**
@@ -14,6 +15,30 @@ import type { CreatedOrder } from '@/types';
  * On a refresh or a shared link that storage is gone, so the page degrades to
  * the order number and a link to tracking. It never shows a wrong total.
  */
+/** Sample order behind `/order/DEMO`. Development only; see the useEffect. */
+const DEMO_ORDER: CreatedOrder = {
+  orderNumber: 'DEMO',
+  status: 'received',
+  paymentStatus: 'pending',
+  subtotalPaise: 139800,
+  shippingPaise: 9900,
+  totalPaise: 149700,
+  dispatchBy: null,
+  items: [
+    {
+      id: 'demo-1',
+      productName: 'Layer-line desk cup',
+      colour: 'bone',
+      unitPricePaise: 69900,
+      quantity: 2,
+      lineTotalPaise: 139800,
+    },
+  ],
+  whatsappUrl: '',
+  upiUri:
+    'upi://pay?pa=demo@okaxis&pn=Utsushi&am=1497.00&cu=INR&tn=DEMO&tr=DEMO',
+};
+
 export default function OrderPlacedPage(
   { params }: { params: Promise<{ orderNumber: string }> },
 ) {
@@ -24,7 +49,22 @@ export default function OrderPlacedPage(
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(`uts_order_${orderNumber}`);
-      if (raw) setOrder(JSON.parse(raw) as CreatedOrder);
+      if (raw) {
+        setOrder(JSON.parse(raw) as CreatedOrder);
+      } else if (process.env.NODE_ENV === 'development' && orderNumber === 'DEMO') {
+        /*
+         * `/order/DEMO` in dev only: a sample order so this page can be
+         * worked on before any backend or database exists. Reaching it
+         * normally means placing an order, which needs the API, which needs
+         * Postgres — too long a chain to wait on while adjusting a layout.
+         *
+         * Guarded twice: NODE_ENV is replaced with a literal at build time,
+         * so `next build` folds this branch away and the bundle cannot
+         * contain it; and it only answers to the exact order number DEMO,
+         * which the backend never issues (real ones are UTS-XXXXXX).
+         */
+        setOrder(DEMO_ORDER);
+      }
     } catch {
       /* unreadable storage degrades to the summary-less view */
     }
@@ -62,15 +102,31 @@ export default function OrderPlacedPage(
           </p>
 
           <p className="mt-6 max-w-lg leading-relaxed text-muted">
-            We have sent a copy to your WhatsApp. You will hear from us twice more: once when the
-            object goes on the plate, and once when the parcel leaves.
+            One thing left: pay for it. Nothing goes on the plate until the transfer lands, and we
+            will message you when it does.
           </p>
+
+          {order ? (
+            <div className="mt-8 max-w-xl">
+              <UpiPayment
+                upiUri={order.upiUri}
+                totalPaise={order.totalPaise}
+                orderNumber={orderNumber}
+                whatsappUrl={order.whatsappUrl}
+              />
+            </div>
+          ) : null}
 
           {order?.whatsappUrl ? (
             <p className="mt-6 text-sm text-muted">
-              WhatsApp did not open?{' '}
-              <a href={order.whatsappUrl} className="text-accent underline underline-offset-4">
-                Send the message again
+              Rather talk to a person?{' '}
+              <a
+                href={order.whatsappUrl}
+                className="text-accent underline underline-offset-4"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Message us on WhatsApp
               </a>
               .
             </p>
@@ -142,7 +198,7 @@ export default function OrderPlacedPage(
             </section>
           ) : (
             <section className="rounded-lg border border-line bg-panel px-5 py-4 text-sm leading-relaxed text-muted">
-              The summary for this order is not on this device. Open{' '}
+              The summary and payment details for this order are not on this device. Open{' '}
               <Link href="/track" className="text-accent underline underline-offset-4">
                 tracking
               </Link>{' '}

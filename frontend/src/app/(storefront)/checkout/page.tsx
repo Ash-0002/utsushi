@@ -171,9 +171,21 @@ export default function CheckoutPage() {
       }
 
       /*
-       * The order exists in the database before WhatsApp opens, so nothing is
-       * lost if the customer never sends the message. Hand the result to the
-       * confirmation page, clear the cart, then open WhatsApp.
+       * The order is already in the database, so nothing here can lose it.
+       *
+       * This deliberately does NOT redirect to WhatsApp. An earlier version
+       * did, and it broke the desktop path badly: `wa.me` on a desktop opens
+       * WhatsApp Web, which shows a QR-login screen to anyone not already
+       * signed in there. The customer landed on a login wall for an
+       * unrelated product, never saw the confirmation page, and never saw how
+       * to pay. Worse, it raced `router.push` above, so whether they ever
+       * reached the confirmation page at all came down to timing.
+       *
+       * The confirmation page now carries the payment QR and deep link, which
+       * is what the customer actually needs next, and offers WhatsApp as a
+       * link they can choose. The owner still gets the order: it is in the
+       * admin list the moment this request returns, not when a message
+       * arrives.
        */
       try {
         sessionStorage.setItem(`uts_order_${result.data.orderNumber}`, JSON.stringify(result.data));
@@ -182,7 +194,6 @@ export default function CheckoutPage() {
       }
       writeCart(EMPTY_CART);
       router.push(`/order/${result.data.orderNumber}`);
-      if (result.data.whatsappUrl) window.location.href = result.data.whatsappUrl;
     },
     [cart.lines, fields, idempotencyKey, lines.length, router],
   );
@@ -313,18 +324,34 @@ export default function CheckoutPage() {
           ) : null}
 
           {formError && !formError.fields ? (
-            <p role="alert" className="rounded border border-line bg-panel px-4 py-3 text-xs text-bone">
+            <p
+              role="alert"
+              className={
+                formError.code === 'ORDERS_CLOSED'
+                  ? 'rounded border border-warn/50 bg-panel px-4 py-3 text-xs leading-relaxed text-bone'
+                  : 'rounded border border-line bg-panel px-4 py-3 text-xs text-bone'
+              }
+            >
               {formError.message}
+              {formError.code === 'ORDERS_CLOSED' ? (
+                <span className="mt-1 block text-dim">
+                  Your cart is saved. Come back and it will still be here.
+                </span>
+              ) : null}
             </p>
           ) : null}
 
-          <Button type="submit" variant="primary" disabled={submitting} className="h-14 w-full">
-            {submitting ? 'PLACING ORDER…' : 'SEND ORDER ON WHATSAPP'}
-          </Button>
+          {/* A paused shop will refuse every retry, so the button goes away
+              rather than inviting the customer to hit the same wall again. */}
+          {formError?.code === 'ORDERS_CLOSED' ? null : (
+            <Button type="submit" variant="primary" disabled={submitting} className="h-14 w-full">
+              {submitting ? 'PLACING ORDER…' : 'PLACE ORDER \u2192'}
+            </Button>
+          )}
 
           <p className="text-xs leading-relaxed text-dim">
-            This opens WhatsApp with your items, address and total already written. We confirm,
-            send a UPI QR, and the print starts once it clears. No payment is taken on this page.
+            The next page shows a UPI QR and the exact amount. Nothing is charged here, and
+            nothing goes on the printer until the transfer lands.
           </p>
         </aside>
       </form>

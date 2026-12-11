@@ -66,3 +66,15 @@ func Slugify(name string) string {
 	}
 	return strings.Trim(b.String(), "-")
 }
+
+// MaskPhone renders a phone number for a log line: the last four digits and
+// nothing else. SECURITY.md requires it, and the reason is practical as well
+// as legal — "…3210" is enough to match a customer against an order while a
+// leaked log file is worth nothing.
+func MaskPhone(raw string) string {
+	d := NormalisePhone(raw)
+	if len(d) <= 4 {
+		return strings.Repeat("*", len(d))
+	}
+	return "******" + d[len(d)-4:]
+}

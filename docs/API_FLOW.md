@@ -137,6 +137,28 @@ and up to four related products from the same category.
 
 ---
 
+### `GET /shop-config`
+
+Used by: checkout, cart and the footer — anything that needs a shop-wide
+number rather than a product.
+
+Returns only what the storefront renders. It is an explicit struct, never a
+filtered map, so a new internal setting is private by default:
+
+```json
+{ "data": {
+  "whatsappNumber":"9876543210", "upiVpa":"utsushi@okhdfcbank",
+  "upiPayeeName":"Utsushi", "acceptingOrders":true,
+  "flatShippingPaise":6000, "freeShippingThresholdPaise":150000,
+  "dispatchDaysMin":3, "dispatchDaysMax":5
+} }
+```
+
+No other setting is ever exposed publicly — `shop_announcement` and anything
+added later stay behind `/admin/settings`.
+
+---
+
 ### `POST /orders`
 
 Used by: `/checkout`, both phases.
@@ -170,9 +192,16 @@ Response `201`:
   "subtotalPaise":49900, "shippingPaise":6000, "totalPaise":55900,
   "status":"received", "paymentStatus":"pending",
   "dispatchBy":"2026-12-16",
-  "whatsappUrl":"https://wa.me/91XXXXXXXXXX?text=..."
+  "whatsappUrl":"https://wa.me/91XXXXXXXXXX?text=...",
+  "upiUri":"upi://pay?pa=<vpa>&pn=Utsushi&am=559.00&cu=INR&tn=UTS-00041&tr=UTS-00041"
 } }
 ```
+
+`upiUri` is the phase 1 payment hand-off (`PAYMENTS.md`), built from the
+`upi_vpa` and `upi_payee_name` settings. Note the unit: `am` is **rupees with
+two decimals**, not paise — 55900 paise is `559.00`. It is an empty string
+when `upi_vpa` is unset, exactly as `whatsappUrl` is empty without a shop
+number.
 
 **Server-side steps, in one transaction:**
 
@@ -380,3 +409,48 @@ admin "page 3" link honest.
 `POST /orders` accepts an optional `Idempotency-Key` header. The key and the
 resulting order number are cached for 24 hours, so a double-tapped checkout
 button on a flaky 4G connection produces one order, not two.
+
+---
+
+## Implementation notes
+
+Where the running code differs from the sections above, it differs here and
+nowhere else.
+
+**Auth routes and the token requirement.** `/admin/auth/login`,
+`/admin/auth/refresh` and `/admin/auth/logout` sit *outside* the
+`RequireAdmin` middleware, despite the blanket statement that every
+`/admin/*` route needs an access token. They have to: login has no token
+yet, and refresh and logout are reached precisely when the access token has
+expired. Each is guarded by what it carries instead — a password, or a
+refresh cookie that must hash to a live row. Every other admin route is
+behind `RequireAdmin`.
+
+**Admin rate limit position.** The 600/min admin bucket is keyed on the
+account, so it runs *after* `RequireAdmin` rather than before the route
+group as the middleware diagram draws it: the key does not exist until the
+token has been verified. Public buckets are keyed on IP and sit where the
+diagram shows.
+
+**Account lockout response.** Ten failed logins for one account inside an
+hour lock it for an hour (`SECURITY.md`). That answers `429 RATE_LIMITED`
+with `Retry-After`, matching the per-IP limit, because a distinct status
+would confirm the address exists. The counter is in process memory, so a
+restart forgets it and a second instance would count separately — the same
+trade-off and the same trigger as the IP rate limiter.
+
+**Dashboard revenue.** "Today" and "this week" are boundaries in
+`Asia/Kolkata`, not in the database's UTC, and revenue counts only orders at
+`payment_status = 'paid'`. An order at `pending` is not revenue.
+
+**`POST /quotes` content type.** Accepts `application/json` as well as
+`multipart/form-data`. The section above specifies multipart while also
+noting the file never passes through this endpoint, so both bind.
+
+**Not yet built.** Two things this document describes are not implemented,
+because the R2 upload service they depend on does not exist yet:
+
+- `GET /admin/quotes/:id` returns the stored file key, not a presigned GET
+  URL valid 15 minutes.
+- Mutating admin calls do **not** ping the frontend ISR revalidation hook.
+  `FRONTEND_REVALIDATE_URL` is loaded by the config but unused.

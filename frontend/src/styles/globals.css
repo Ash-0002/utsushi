@@ -95,3 +95,80 @@
     background-position: -20% 0;
   }
 }
+
+/* ------------------------------------------------- announcement marquee */
+/*
+ * The announcement bar (components/storefront/AnnouncementBar.tsx).
+ *
+ * A transform animation rather than the deprecated <marquee> element, because
+ * a transform can be paused, honours prefers-reduced-motion, and does not
+ * repaint the whole bar every frame.
+ */
+.uts-marquee {
+  overflow: hidden;
+}
+
+.uts-marquee__track {
+  display: flex;
+  width: max-content;
+  animation: uts-marquee 26s linear infinite;
+}
+
+/*
+ * Each copy is at least a viewport wide, so that with two copies one of them
+ * always covers the screen. Without this, short copy on a wide monitor leaves
+ * a blank stretch halfway through every cycle.
+ */
+.uts-marquee__item {
+  min-width: 100vw;
+  padding-inline-end: 3rem;
+  white-space: nowrap;
+}
+
+/*
+ * WCAG 2.2.2: moving content must be pausable. Hover covers the pointer, and
+ * :focus-within covers the keyboard because the first copy is a real link —
+ * which also means a moving link stops before anyone tries to click it.
+ */
+.uts-marquee:hover .uts-marquee__track,
+.uts-marquee:focus-within .uts-marquee__track {
+  animation-play-state: paused;
+}
+
+@keyframes uts-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    /* Exactly one copy's width: the copies are identical, so the jump back to
+       0 is invisible. */
+    transform: translateX(-50%);
+  }
+}
+
+/*
+ * Reduced motion gets no animation at all, not a fast one. The blanket rule in
+ * tokens.css only collapses animation-duration to 0.01ms, which would snap the
+ * track to its end frame and leave the readable copy off-screen, so the
+ * animation is cleared by name here and the text laid out as a still line.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .uts-marquee__track {
+    animation: none;
+    transform: none;
+    width: auto;
+    justify-content: center;
+  }
+
+  .uts-marquee__item {
+    min-width: 0;
+    padding-inline: var(--gutter);
+    white-space: normal;
+    text-align: center;
+  }
+
+  /* With nothing moving, the seam the duplicate hides cannot appear. */
+  .uts-marquee__dupe {
+    display: none;
+  }
+}

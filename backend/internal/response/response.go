@@ -4,6 +4,7 @@ package response
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -11,16 +12,28 @@ import (
 type Code string
 
 const (
-	CodeBadRequest       Code = "BAD_REQUEST"
-	CodeUnauthenticated  Code = "UNAUTHENTICATED"
-	CodeForbidden        Code = "FORBIDDEN"
-	CodeNotFound         Code = "NOT_FOUND"
-	CodeConflict         Code = "CONFLICT"
-	CodeValidationFailed Code = "VALIDATION_FAILED"
-	CodeRateLimited      Code = "RATE_LIMITED"
-	CodeNotImplemented   Code = "NOT_IMPLEMENTED"
-	CodeUnavailable      Code = "SERVICE_UNAVAILABLE"
-	CodeInternal         Code = "INTERNAL"
+	CodeBadRequest      Code = "BAD_REQUEST"
+	CodeUnauthenticated Code = "UNAUTHENTICATED"
+	// CodeInvalidCredentials is the login-specific 401 named in API_FLOW.md.
+	// It is one code for a wrong email and a wrong password: the frontend
+	// renders one sentence and learns nothing it could leak.
+	CodeInvalidCredentials Code = "INVALID_CREDENTIALS"
+	CodeForbidden          Code = "FORBIDDEN"
+	CodeNotFound           Code = "NOT_FOUND"
+	CodeConflict           Code = "CONFLICT"
+	// CodeOrdersClosed is the 409 for checkout while the shop is paused.
+	// Distinct from CodeConflict so the storefront can tell "we are not
+	// taking orders today" (come back tomorrow) apart from "something
+	// about this order clashed" (try again now). API_FLOW.md and the
+	// admin settings hint both promise this exact code.
+	CodeOrdersClosed Code = "ORDERS_CLOSED"
+	// CodeInvalidTransition is the 409 for an illegal order status move.
+	CodeInvalidTransition Code = "INVALID_TRANSITION"
+	CodeValidationFailed  Code = "VALIDATION_FAILED"
+	CodeRateLimited       Code = "RATE_LIMITED"
+	CodeNotImplemented    Code = "NOT_IMPLEMENTED"
+	CodeUnavailable       Code = "SERVICE_UNAVAILABLE"
+	CodeInternal          Code = "INTERNAL"
 )
 
 type Meta struct {
@@ -85,6 +98,29 @@ func NotFound(c *gin.Context, msg string) {
 
 func Conflict(c *gin.Context, msg string) {
 	Error(c, http.StatusConflict, CodeConflict, msg)
+}
+
+// ConflictCode is Conflict with a more specific code, for the cases
+// API_FLOW.md names explicitly.
+func ConflictCode(c *gin.Context, code Code, msg string) {
+	Error(c, http.StatusConflict, code, msg)
+}
+
+// InvalidCredentials is the only answer login gives to a bad pair. The
+// message is identical for an unknown email and a wrong password.
+func InvalidCredentials(c *gin.Context) {
+	Error(c, http.StatusUnauthorized, CodeInvalidCredentials,
+		"That email and password do not match.")
+}
+
+// RateLimited sets Retry-After alongside the envelope.
+func RateLimited(c *gin.Context, retryAfterSeconds int) {
+	if retryAfterSeconds < 1 {
+		retryAfterSeconds = 1
+	}
+	c.Header("Retry-After", strconv.Itoa(retryAfterSeconds))
+	Error(c, http.StatusTooManyRequests, CodeRateLimited,
+		"Too many attempts. Please wait and try again.")
 }
 
 func Unauthenticated(c *gin.Context) {

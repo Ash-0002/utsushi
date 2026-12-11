@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -84,13 +85,29 @@ func Logger(log *slog.Logger) gin.HandlerFunc {
 
 // CORS allows exactly the configured origins, with credentials. Never "*",
 // because admin requests carry cookies.
-func CORS(origins []string) gin.HandlerFunc {
+func CORS(origins []string, log *slog.Logger) gin.HandlerFunc {
+	// Rejections are logged once per distinct origin. Without this a CORS
+	// mismatch is completely invisible from the server side: the browser
+	// blocks the response, the customer sees an empty cart or a dead
+	// button, and the log shows a perfectly ordinary 200. The commonest
+	// cause is a near-miss that looks identical to a human -- 127.0.0.1
+	// against localhost, http against https, or a trailing slash -- so the
+	// message prints both sides to compare.
+	var seen sync.Map
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
+		if origin != "" && !slices.Contains(origins, origin) {
+			if _, dup := seen.LoadOrStore(origin, true); !dup {
+				log.Warn("CORS: origin not allowed, browser will block the response",
+					"origin", origin,
+					"allowed", origins,
+				)
+			}
+		}
 		if origin != "" && slices.Contains(origins, origin) {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Header("Access-Control-Allow-Headers",
 				"Content-Type, Authorization, X-Request-Id, Idempotency-Key")
 			c.Header("Access-Control-Max-Age", "600")

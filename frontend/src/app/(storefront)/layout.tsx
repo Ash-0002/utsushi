@@ -1,3 +1,4 @@
+import { AnnouncementBar } from '@/components/storefront/AnnouncementBar';
 import { Footer, Header } from '@/components/storefront';
 
 /** The public shell: a header, the page, a footer. No login anywhere in it. */
@@ -10,6 +11,8 @@ export default function StorefrontLayout({ children }: { children: React.ReactNo
       >
         Skip to content
       </a>
+      {/* Above the sticky header, so it scrolls away instead of covering it. */}
+      <AnnouncementBar />
       <Header />
       <main id="main" className="flex-1">
         {children}

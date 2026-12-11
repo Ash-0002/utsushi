@@ -156,7 +156,12 @@ func Load() (*Config, error) {
 		problems = append(problems, "REFRESH_TOKEN_TTL "+err.Error())
 	}
 
-	cfg.CORSOrigins = splitAndTrim(envOr("CORS_ORIGINS", "http://localhost:3000"))
+	// Both loopback spellings by default: a browser treats localhost and
+	// 127.0.0.1 as different origins, and losing an afternoon to that in
+	// development teaches nothing. Production must still set this
+	// explicitly, and the check below refuses a wildcard either way.
+	cfg.CORSOrigins = splitAndTrim(envOr("CORS_ORIGINS",
+		"http://localhost:3000,http://127.0.0.1:3000"))
 	if len(cfg.CORSOrigins) == 0 {
 		problems = append(problems, "CORS_ORIGINS must list at least one origin")
 	}

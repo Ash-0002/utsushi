@@ -1,5 +1,7 @@
 {
-  "extends": ["next/core-web-vitals"],
+  "extends": [
+    "next/core-web-vitals"
+  ],
   "rules": {
     "no-restricted-globals": [
       "error",
@@ -11,8 +13,14 @@
   },
   "overrides": [
     {
-      "files": ["src/lib/api-client.ts", "src/lib/admin-api.ts"],
-      "rules": { "no-restricted-globals": "off" }
+      "files": [
+        "src/lib/api-client.ts",
+        "src/lib/admin-api.ts",
+        "src/lib/shop-config.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": "off"
+      }
     }
   ]
 }

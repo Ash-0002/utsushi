@@ -37,6 +37,11 @@ export interface CreatedOrder {
   items: OrderItem[];
   /** Empty when the shop has not set a WhatsApp number yet. */
   whatsappUrl: string;
+  /**
+   * `upi://pay?...` deep link for the manual transfer. Empty when no VPA is
+   * configured, exactly like whatsappUrl, so the page has one rule for both.
+   */
+  upiUri: string;
 }
 
 /** What GET /orders/:orderNumber returns. Address and email are stripped. */

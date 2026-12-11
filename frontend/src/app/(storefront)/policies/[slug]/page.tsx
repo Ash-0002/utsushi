@@ -12,11 +12,26 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { whatsappLink } from '@/lib/site';
-import { POLICIES, POLICY_SLUGS, isPolicySlug, type PolicySlug } from './content';
+import { getShopConfig } from '@/lib/shop-config';
+import {
+  POLICIES,
+  POLICY_SLUGS,
+  isPolicySlug,
+  withShippingCosts,
+  type PolicySlug,
+} from './content';
 
 type Params = { slug: string };
 
-/** Four pages, known at build time, no API involved. */
+/*
+ * These four pages now read live shipping settings, so they are revalidated
+ * on the same 300s window as the rest of the storefront. Without this a
+ * build run while the API was down would bake in the no-figures fallback
+ * and keep serving it forever.
+ */
+export const revalidate = 300;
+
+/** Four slugs, known at build time; the copy is filled in per request. */
 export function generateStaticParams(): Params[] {
   return POLICY_SLUGS.map((slug) => ({ slug }));
 }
@@ -36,7 +51,13 @@ export default async function PolicyPage({ params }: { params: Promise<Params> }
   const { slug } = await params;
   if (!isPolicySlug(slug)) notFound();
 
-  const doc = POLICIES[slug];
+  /*
+   * Live shipping figures, so this page cannot drift from what checkout
+   * actually charges. getShopConfig returns null rather than throwing when
+   * the API is unreachable, and the shipping section then describes the
+   * shape of the fee without naming a number it cannot verify.
+   */
+  const doc = withShippingCosts(POLICIES[slug], await getShopConfig());
   const wa = whatsappLink(`Hi, I have a question about your ${doc.title.toLowerCase()} policy.`);
 
   return (

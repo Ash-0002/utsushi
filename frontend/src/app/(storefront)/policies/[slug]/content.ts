@@ -19,6 +19,7 @@
  */
 
 import { formatPaise } from '@/lib/money';
+import type { ShopConfig } from '@/types/shop-config';
 
 export const POLICY_SLUGS = ['shipping', 'returns', 'privacy', 'terms'] as const;
 
@@ -41,10 +42,68 @@ export interface PolicyDoc {
   sections: readonly PolicySection[];
 }
 
-/** Integer paise, matching `flat_shipping_paise` in the settings table. */
-const FLAT_SHIPPING_PAISE = 6000;
-/** Integer paise, matching `free_shipping_threshold_paise`. */
-const FREE_SHIPPING_THRESHOLD_PAISE = 150000;
+/*
+ * Shipping numbers are NOT written here.
+ *
+ * They used to be, as two constants copied from the settings table, and that
+ * is a quiet way to publish a false promise: the server prices every order
+ * from `settings`, so the moment somebody changes the threshold in the admin
+ * panel this page keeps advertising the old one. A policy page is the worst
+ * place for that, because it is the page a customer quotes back at you.
+ *
+ * `shippingCostBullets` below takes the live config instead. When the config
+ * cannot be read it says where to find the real figure rather than guessing
+ * one — a policy page with no number is merely unhelpful; a policy page with
+ * the wrong number is a promise you did not mean to make.
+ */
+
+/**
+ * Marker for the one section whose text depends on live settings. The page
+ * swaps it for real bullets via `withShippingCosts` below. A unique array
+ * identity is used rather than a magic string so a typo cannot silently
+ * fail to match.
+ */
+const SHIPPING_COST_PLACEHOLDER: readonly string[] = [];
+
+/**
+ * The live shipping bullets.
+ *
+ * "or more", not "over": `order_service.go` ships free when
+ * `subtotal >= threshold`, so an order of exactly the threshold is free.
+ * "over" would be wrong at that one boundary, which is precisely the order
+ * a customer builds on purpose after reading the banner.
+ */
+function shippingCostBullets(config: ShopConfig | null): readonly string[] {
+  if (!config) {
+    return [
+      'Shipping is a flat fee per order, waived above a threshold.',
+      'The exact figures are shown in your cart and before you confirm the order.',
+    ];
+  }
+  const flat = `Flat ${formatPaise(config.flatShippingPaise)} per order, anywhere we deliver.`;
+  if (config.freeShippingThresholdPaise <= 0) return [flat];
+  return [
+    flat,
+    `Free on orders of ${formatPaise(config.freeShippingThresholdPaise)} or more.`,
+  ];
+}
+
+/**
+ * Returns the doc with live shipping figures substituted. Any doc without the
+ * placeholder is returned untouched, so adding a policy page needs no change
+ * here.
+ */
+export function withShippingCosts(doc: PolicyDoc, config: ShopConfig | null): PolicyDoc {
+  if (!doc.sections.some((s) => s.bullets === SHIPPING_COST_PLACEHOLDER)) return doc;
+  return {
+    ...doc,
+    sections: doc.sections.map((section) =>
+      section.bullets === SHIPPING_COST_PLACEHOLDER
+        ? { ...section, bullets: shippingCostBullets(config) }
+        : section,
+    ),
+  };
+}
 
 const EFFECTIVE = '[DATE]';
 
@@ -74,10 +133,7 @@ const SHIPPING: PolicyDoc = {
     },
     {
       heading: 'What shipping costs',
-      bullets: [
-        `Flat ${formatPaise(FLAT_SHIPPING_PAISE)} per order, anywhere we deliver.`,
-        `Free on orders over ${formatPaise(FREE_SHIPPING_THRESHOLD_PAISE)}.`,
-      ],
+      bullets: SHIPPING_COST_PLACEHOLDER,
       paragraphs: [
         'The exact figure is shown before you confirm the order, and it is calculated by our server, not by this page.',
       ],

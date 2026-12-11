@@ -38,6 +38,10 @@ func NewOrderService(o *repository.OrderRepo, p *repository.ProductRepo,
 type CreatedOrder struct {
 	Order       *models.Order
 	WhatsAppURL string
+	// UPIURI is the `upi://pay?...` deep link for the manual transfer that
+	// is the whole of phase 1 payment. Empty when no VPA is configured, the
+	// same way WhatsAppURL is empty without a shop number.
+	UPIURI string
 }
 
 // Create prices and persists an order.
@@ -67,7 +71,7 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 		return nil, fmt.Errorf("load settings: %w", err)
 	}
 	if !repository.BoolSetting(settings, "accepting_orders", true) {
-		return nil, fmt.Errorf("%w: the shop is not accepting orders right now", ErrConflict)
+		return nil, fmt.Errorf("%w: the shop is not accepting orders right now", ErrOrdersClosed)
 	}
 
 	// Load only the products actually referenced, and only live ones.
@@ -221,12 +225,23 @@ func (s *OrderService) Track(ctx context.Context, number, phone string) (*models
 
 func (s *OrderService) decorate(ctx context.Context, o *models.Order) (*CreatedOrder, error) {
 	number := s.whatsAppFallback
+	var vpa, payee string
+
+	// One settings read serves both links. A failure here costs the customer
+	// the deep links, not the order they have already placed.
 	if settings, err := s.settings.All(ctx); err == nil {
 		if v := strings.TrimSpace(settings["whatsapp_number"]); v != "" {
 			number = v
 		}
+		vpa = strings.TrimSpace(settings["upi_vpa"])
+		payee = strings.TrimSpace(settings["upi_payee_name"])
 	}
-	return &CreatedOrder{Order: o, WhatsAppURL: buildWhatsAppURL(number, o)}, nil
+
+	return &CreatedOrder{
+		Order:       o,
+		WhatsAppURL: buildWhatsAppURL(number, o),
+		UPIURI:      BuildUPIURI(vpa, payee, o.OrderNumber, o.TotalPaise),
+	}, nil
 }
 
 // buildWhatsAppURL pre-fills the message the customer sends. An empty shop

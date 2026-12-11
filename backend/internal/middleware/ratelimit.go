@@ -84,3 +84,27 @@ func RateLimit(limit int, per time.Duration) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// RateLimitBy is RateLimit with a caller-chosen key. The admin group uses it
+// to count per account rather than per IP, because two owners behind one
+// office connection must not share an allowance.
+//
+// A key function returning "" falls back to the client IP, so a misplaced
+// limiter still limits something.
+func RateLimitBy(limit int, per time.Duration, key func(*gin.Context) string) gin.HandlerFunc {
+	l := newLimiter(limit, per)
+	return func(c *gin.Context) {
+		k := key(c)
+		if k == "" {
+			k = ClientIP(c)
+		}
+		ok, retryAfter := l.allow(k)
+		if !ok {
+			c.Header("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
+			response.Error(c, http.StatusTooManyRequests, response.CodeRateLimited,
+				"Too many requests. Please wait a moment and try again.")
+			return
+		}
+		c.Next()
+	}
+}
