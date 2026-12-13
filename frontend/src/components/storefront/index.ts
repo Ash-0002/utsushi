@@ -7,4 +7,5 @@ export { ProductCard } from './ProductCard';
 export { ProductGrid } from './ProductGrid';
 export { ProductMedia } from './ProductMedia';
 export { SpecLine } from './SpecLine';
+export { StudioReels } from './StudioReels';
 export { SwatchPicker } from './SwatchPicker';

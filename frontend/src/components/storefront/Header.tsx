@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { MAIN_NAV, SITE_NAME } from '@/lib/site';
+import { MAIN_NAV } from '@/lib/site';
+import { UtsushiWordmark } from '@/components/brand';
 import { CartCount } from './CartCount';
 
 /**
@@ -28,10 +29,9 @@ export function Header() {
       <div className="uts-container flex h-14 items-center justify-between gap-4 sm:h-16">
         <Link
           href="/"
-          className="flex shrink-0 items-center gap-2 font-mono text-sm font-bold uppercase tracking-[0.18em] text-bone"
+          className="flex shrink-0 items-center"
         >
-          <span aria-hidden="true" className="uts-layers h-5 w-5 rounded border border-line-2" />
-          {SITE_NAME}
+          <UtsushiWordmark className="h-6 w-auto" />
         </Link>
 
         {/* Desktop: the section links sit between wordmark and cart. */}
@@ -47,7 +47,7 @@ export function Header() {
 
         <Link
           href="/cart"
-          className="inline-flex min-h-tap shrink-0 items-center rounded border border-line-2 px-3 font-mono text-xs uppercase tracking-[0.1em] text-bone transition-colors hover:border-accent hover:text-accent"
+          className="inline-flex min-h-tap shrink-0 items-center px-2 font-mono text-xs font-bold uppercase tracking-[0.1em] text-accent transition-opacity hover:opacity-70"
         >
           Cart
           <CartCount />

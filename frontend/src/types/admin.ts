@@ -98,6 +98,24 @@ export interface AdminOrderDetail extends AdminOrderListItem {
   updatedAt?: string;
 }
 
+/**
+ * What every admin order endpoint actually returns: GET, and the status,
+ * payment and note PATCHes alike.
+ *
+ * Worth a named type rather than inlining it, because the detail page once
+ * treated this envelope AS the order and crashed on `order.items`. A type
+ * that matches the wire makes that a compile error instead of a blank screen.
+ */
+export interface AdminOrderEnvelope {
+  order: AdminOrderDetail;
+  /**
+   * The moves legal from the order's current status, decided by the server.
+   * The client renders buttons from this rather than from a state machine of
+   * its own, so the two cannot drift apart.
+   */
+  allowedTransitions: OrderStatus[];
+}
+
 export interface OrderListQuery {
   status?: OrderStatus | '';
   paymentStatus?: PaymentStatus | '';
@@ -147,6 +165,8 @@ export interface MediaWrite {
   url: string;
   alt: string;
   kind: MediaKind;
+  width?: number;
+  height?: number;
   position: number;
 }
 
@@ -230,6 +250,10 @@ export interface AdminQuote {
   /** Presigned GET URL, valid fifteen minutes. Detail responses only. */
   fileUrl?: string | null;
   fileSizeBytes?: number | null;
+  /** Presigned GET URLs for customer photos. Detail responses only. */
+  referenceImageUrls?: string[];
+  /** How many photos the customer sent. Present in lists, where the URLs are not. */
+  referenceImageCount?: number;
   status: QuoteStatus;
   quotedPricePaise?: number | null;
   adminNote?: string | null;

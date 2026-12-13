@@ -19,6 +19,10 @@ export interface QuoteSubmission {
   finish: QuoteFinish;
   quantity: number;
   neededBy?: string;
-  /** Omitted until POST /uploads/sign exists. */
+  /** Key of the uploaded model file, from POST /uploads/sign. */
   fileKey?: string;
+  fileName?: string;
+  fileSizeBytes?: number;
+  /** Keys of uploaded reference photos, at most four. */
+  referenceKeys?: string[];
 }

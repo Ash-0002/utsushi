@@ -15,9 +15,10 @@
  *  2. A 401 triggers one silent refresh and one replay. See `attemptRefresh`.
  */
 
+import type { SignInput, SignedUpload } from '@/lib/upload';
 import type {
   AdminDashboard,
-  AdminOrderDetail,
+  AdminOrderEnvelope,
   AdminOrderListItem,
   AdminProduct,
   AdminQuote,
@@ -313,20 +314,20 @@ export function listOrders(
 export function getOrder(
   id: string,
   options: RequestOptions = {},
-): Promise<ApiResult<AdminOrderDetail>> {
-  return send<AdminOrderDetail>(`/orders/${encodeURIComponent(id)}`, options);
+): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(`/orders/${encodeURIComponent(id)}`, options);
 }
 
 /**
- * PATCH /admin/orders/:id/status. The UI only offers transitions the state
- * machine in ARCHITECTURE.md §6 allows, so a 409 INVALID_TRANSITION here means
- * the order moved under us — refetch and show the fresh state.
+ * PATCH /admin/orders/:id/status. The UI only offers the moves the server
+ * listed in `allowedTransitions`, so a 409 INVALID_TRANSITION here means the
+ * order moved under us — refetch and show the fresh state.
  */
 export function setOrderStatus(
   id: string,
   body: StatusChangeBody,
-): Promise<ApiResult<AdminOrderDetail>> {
-  return send<AdminOrderDetail>(`/orders/${encodeURIComponent(id)}/status`, {
+): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(`/orders/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     body: { to: body.to, ...(body.note ? { note: body.note } : {}) },
   });
@@ -336,8 +337,8 @@ export function setOrderStatus(
 export function setOrderPayment(
   id: string,
   body: PaymentChangeBody,
-): Promise<ApiResult<AdminOrderDetail>> {
-  return send<AdminOrderDetail>(`/orders/${encodeURIComponent(id)}/payment`, {
+): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(`/orders/${encodeURIComponent(id)}/payment`, {
     method: 'PATCH',
     body: {
       paymentStatus: body.paymentStatus,
@@ -346,8 +347,8 @@ export function setOrderPayment(
   });
 }
 
-export function setOrderNote(id: string, note: string): Promise<ApiResult<AdminOrderDetail>> {
-  return send<AdminOrderDetail>(`/orders/${encodeURIComponent(id)}/note`, {
+export function setOrderNote(id: string, note: string): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(`/orders/${encodeURIComponent(id)}/note`, {
     method: 'PATCH',
     body: { note },
   });
@@ -461,3 +462,10 @@ export function putSettings(patch: AdminSettings): Promise<ApiResult<AdminSettin
 // docs/STORAGE_AND_MEDIA.md), and a helper that calls a route returning 404
 // is worse than no helper, because the next person to wire a file picker
 // would spend an afternoon on it before finding out.
+
+/* ---------------------------------------------------------------- uploads */
+
+/** Sign an upload of a product image into the public bucket. Admin only. */
+export function signProductImage(body: SignInput): Promise<ApiResult<SignedUpload>> {
+  return send<SignedUpload>('/uploads/sign', { method: 'POST', body: body as unknown as Json });
+}

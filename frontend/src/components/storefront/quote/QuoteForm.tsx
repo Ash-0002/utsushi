@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Input, buttonClasses } from '@/components/ui';
+import { putToSignedUrl } from '@/lib/upload';
 import { whatsappLink } from '@/lib/site';
 import { normalisePhone } from '@/lib/validation';
 import {
@@ -11,40 +12,35 @@ import {
   MATERIAL_OPTIONS,
   MAX_QUANTITY,
   MIN_QUANTITY,
-  
-  formatBytes,
+
   validateQuote,
   type QuoteFieldErrors,
   type QuoteFields,
   type QuoteFinish,
   type QuoteMaterial,
 } from '@/lib/quote';
-import { createQuote } from '@/lib/api-client';
+import { createQuote, signQuoteUpload } from '@/lib/api-client';
 import type { ApiErrorBody } from '@/types';
 import { ColourChoice } from './ColourChoice';
 import { FilePicker } from './FilePicker';
 import { OptionCards } from './OptionCards';
 
 /*
- * ────────────────────────────────────────────────────────────────────────────
- * TODO(uploads): wire the presigned PUT once POST /api/v1/uploads/sign exists.
+ * Upload flow (docs/STORAGE_AND_MEDIA.md): for each file, ask the API to sign,
+ * PUT the bytes straight to R2, and send only the keys with the form.
  *
- * This is the ONLY place the upload is missing. The flow, from
- * docs/STORAGE_AND_MEDIA.md, is:
- *
- *   1. POST /uploads/sign { filename, contentType, sizeBytes, purpose:'quote' }
- *      → { uploadUrl, key }
- *   2. PUT the bytes straight to uploadUrl (they never touch the Go API)
- *   3. pass `key` to createQuote() as `fileKey`
- *
- * Flip FILE_UPLOAD_ENABLED to true, add the two calls above `createQuote`
- * below, and delete the UploadComingNote component. Until then nothing is
- * faked: the picker validates the file on the device, the file name travels in
- * the description, and the customer is told plainly that the bytes have not
- * been sent.
- * ────────────────────────────────────────────────────────────────────────────
+ * A failed upload must never lose the customer's request. If storage is off or
+ * a file will not go up, the quote is still sent with the file names in the
+ * description, and the thank-you page asks for the files on WhatsApp.
  */
-const FILE_UPLOAD_ENABLED = false;
+interface UploadOutcome {
+  fileKey?: string;
+  fileName?: string;
+  fileSizeBytes?: number;
+  referenceKeys: string[];
+  /** Files that did not make it, by name. */
+  unsent: string[];
+}
 
 const EMPTY_FIELDS: QuoteFields = {
   description: '',
@@ -80,6 +76,8 @@ export function QuoteForm() {
   const [formError, setFormError] = useState<ApiErrorBody | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reference, setReference] = useState<string | null>(null);
+  const [unsentNames, setUnsentNames] = useState<string[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
 
   const materialOptions = useMemo(
     () =>
@@ -123,18 +121,68 @@ export function QuoteForm() {
     setPhotoError(error);
   }, []);
 
+  /**
+   * Upload the model and photos one at a time. One at a time on purpose: a
+   * phone on mobile data finishes three files in a row sooner than it
+   * finishes three in parallel, and the progress line stays readable.
+   */
+  const uploadAll = useCallback(async (): Promise<UploadOutcome> => {
+    const out: UploadOutcome = { referenceKeys: [], unsent: [] };
+    const queue: { file: File; kind: 'model' | 'photo' }[] = [
+      ...(modelFile ? [{ file: modelFile, kind: 'model' as const }] : []),
+      ...photos.map((file) => ({ file, kind: 'photo' as const })),
+    ];
+    let storageOff = false;
+
+    for (const [index, { file, kind }] of queue.entries()) {
+      if (storageOff) {
+        out.unsent.push(file.name);
+        continue;
+      }
+      const label = `Uploading file ${index + 1} of ${queue.length}`;
+      setProgress(label);
+
+      const signed = await signQuoteUpload({
+        filename: file.name,
+        contentType: file.type,
+        sizeBytes: file.size,
+      });
+      if (!signed.ok) {
+        // 503 (storage off) or a network failure means every later file will
+        // fail the same way, so stop asking.
+        if (signed.error.code === 'SERVICE_UNAVAILABLE' || signed.error.code === 'NETWORK') {
+          storageOff = true;
+        }
+        out.unsent.push(file.name);
+        continue;
+      }
+      const put = await putToSignedUrl(signed.data, file, (f) =>
+        setProgress(`${label} — ${Math.round(f * 100)}%`),
+      );
+      if (!put.ok) {
+        out.unsent.push(file.name);
+        continue;
+      }
+      if (kind === 'model') {
+        out.fileKey = signed.data.key;
+        out.fileName = file.name;
+        out.fileSizeBytes = file.size;
+      } else {
+        out.referenceKeys.push(signed.data.key);
+      }
+    }
+    setProgress(null);
+    return out;
+  }, [modelFile, photos]);
+
   const onSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       setFormError(null);
 
-      /*
-       * While uploads are off, an attached file cannot stand in for the
-       * description: the server would receive no fileKey and reject an empty
-       * body. So the description is required either way for now.
-       */
-      const fileCoversDescription = FILE_UPLOAD_ENABLED && modelFile !== null;
-      const found = validateQuote(fields, fileCoversDescription);
+      // A model file can stand in for the description, but only if it really
+      // uploads. That is checked again below, after the upload.
+      const found = validateQuote(fields, modelFile !== null);
       setErrors(found);
       const firstKey = Object.keys(found)[0] as keyof QuoteFieldErrors | undefined;
       if (firstKey) {
@@ -142,25 +190,28 @@ export function QuoteForm() {
         return;
       }
 
-      /*
-       * The file name travels in the description so the quote screen knows a
-       * file exists and we know to ask for it. Nothing claims it was uploaded.
-       */
-      const extras: string[] = [];
-      if (modelFile) {
-        extras.push(
-          `Model file ready to send: ${modelFile.name} (${formatBytes(modelFile.size)}).`,
-        );
-      }
-      if (photos.length > 0) {
-        extras.push(
-          `${photos.length} reference ${photos.length === 1 ? 'photo' : 'photos'} ready to send: ${photos
-            .map((photo) => photo.name)
-            .join(', ')}.`,
-        );
+      setSubmitting(true);
+      const uploaded = await uploadAll();
+
+      // The model file was the only reason the description could be empty.
+      if (fields.description.trim() === '' && !uploaded.fileKey) {
+        setSubmitting(false);
+        setFormError({
+          code: 'UPLOAD_FAILED',
+          message:
+            'We could not upload your file just now. Add a short description of what you need and send again — we will ask for the file on WhatsApp.',
+        });
+        document.getElementById('cq-description')?.focus();
+        return;
       }
 
-      setSubmitting(true);
+      // Anything that did not upload is named in the description so the
+      // owner knows to ask for it.
+      const extras =
+        uploaded.unsent.length > 0
+          ? [`Files that did not upload (ask on WhatsApp): ${uploaded.unsent.join(', ')}.`]
+          : [];
+
       const result = await createQuote({
         name: fields.name.trim(),
         phone: normalisePhone(fields.phone),
@@ -170,7 +221,10 @@ export function QuoteForm() {
         finish: fields.finish,
         quantity: Number(fields.quantity),
         neededBy: fields.neededBy || undefined,
-        // fileKey is deliberately absent — see the TODO at the top of this file.
+        fileKey: uploaded.fileKey,
+        fileName: uploaded.fileName,
+        fileSizeBytes: uploaded.fileSizeBytes,
+        referenceKeys: uploaded.referenceKeys,
       });
       setSubmitting(false);
 
@@ -199,12 +253,13 @@ export function QuoteForm() {
         setFormError(result.error);
         return;
       }
+      setUnsentNames(uploaded.unsent);
       setReference(result.data.reference);
     },
-    [fields, modelFile, photos],
+    [fields, modelFile, uploadAll],
   );
 
-  if (reference) return <QuoteSent reference={reference} hadFile={modelFile !== null || photos.length > 0} />;
+  if (reference) return <QuoteSent reference={reference} unsent={unsentNames} />;
 
   return (
     <form onSubmit={onSubmit} noValidate className="grid gap-8">
@@ -221,8 +276,6 @@ export function QuoteForm() {
           onPhotosChange={onPhotosChange}
           photoError={photoError}
         />
-
-        {!FILE_UPLOAD_ENABLED && (modelFile || photos.length > 0) ? <UploadComingNote /> : null}
 
         <div className="mt-6 flex flex-col gap-2">
           <label
@@ -346,7 +399,7 @@ export function QuoteForm() {
 
       <div className="grid gap-3">
         <Button type="submit" variant="primary" size="lg" block disabled={submitting}>
-          {submitting ? 'SENDING…' : 'GET A QUOTE'}
+          {submitting ? (progress ?? 'SENDING…').toUpperCase() : 'GET A QUOTE'}
         </Button>
         <p className="text-sm leading-relaxed text-muted">
           No payment is taken until you have seen the price and said yes. Sending this costs
@@ -383,21 +436,7 @@ function Step({
   );
 }
 
-/** Shown only while FILE_UPLOAD_ENABLED is false and a file has been picked. */
-function UploadComingNote() {
-  return (
-    <p className="mt-5 rounded border border-line border-l-2 border-l-second bg-panel px-4 py-3 text-sm leading-relaxed text-muted">
-      <span className="mb-1 block font-mono text-2xs font-bold uppercase tracking-[0.1em] text-second">
-        File upload is not live yet
-      </span>
-      Your file has been checked here on your device, but it is not sent with this form — that part
-      of the site is still being built. We will put the file name in your request and ask you for
-      the file itself on WhatsApp. Nothing leaves this page.
-    </p>
-  );
-}
-
-function QuoteSent({ reference, hadFile }: { reference: string; hadFile: boolean }) {
+function QuoteSent({ reference, unsent }: { reference: string; unsent: string[] }) {
   const wa = whatsappLink(`Hi, this is about quote ${reference}.`);
 
   return (
@@ -413,10 +452,11 @@ function QuoteSent({ reference, hadFile }: { reference: string; hadFile: boolean
         WhatsApp — usually the same day, and at worst the next working day. Nothing is printed and
         nothing is charged until you approve that price.
       </p>
-      {hadFile ? (
+      {unsent.length > 0 ? (
         <p className="mt-4 max-w-[56ch] text-sm leading-relaxed text-muted">
-          Keep your file and photos to hand: we will ask for them in that first message, because
-          the upload on this page is not live yet.
+          {unsent.length === 1 ? 'One file' : `${unsent.length} files`} did not upload ({unsent.join(', ')}).
+          Keep {unsent.length === 1 ? 'it' : 'them'} to hand and send {unsent.length === 1 ? 'it' : 'them'} on
+          WhatsApp with your reference.
         </p>
       ) : null}
       <div className="mt-8 flex flex-wrap gap-3">

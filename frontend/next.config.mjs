@@ -1,10 +1,27 @@
 /** @type {import('next').NextConfig} */
+
+// Product images come from the R2 bucket's public address. Naming that host
+// (instead of "**") stops the image optimiser being usable as an open proxy
+// for any site on the internet, which on a metered host is a bill.
+// NEXT_PUBLIC_MEDIA_BASE_URL is the same value as the backend's
+// R2_PUBLIC_BASE_URL. When it is unset (local development) any https host is
+// allowed so nothing breaks before R2 is set up.
+function mediaPatterns() {
+  const raw = process.env.NEXT_PUBLIC_MEDIA_BASE_URL;
+  if (!raw) return [{ protocol: 'https', hostname: '**' }];
+  try {
+    const u = new URL(raw);
+    return [{ protocol: u.protocol.replace(':', ''), hostname: u.hostname }];
+  } catch {
+    return [{ protocol: 'https', hostname: '**' }];
+  }
+}
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   images: {
-    // Product media is served from an S3-compatible bucket (see docs/STORAGE_AND_MEDIA.md).
-    remotePatterns: [{ protocol: 'https', hostname: '**' }],
+    remotePatterns: mediaPatterns(),
   },
   eslint: {
     dirs: ['src'],

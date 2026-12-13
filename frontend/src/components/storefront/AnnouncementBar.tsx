@@ -36,15 +36,15 @@ export async function AnnouncementBar() {
 
   const dispatch =
     config.dispatchDaysMin > 0 && config.dispatchDaysMax >= config.dispatchDaysMin
-      ? ` · Made to order in Noida, dispatched in ${config.dispatchDaysMin}–${config.dispatchDaysMax} working days`
+      ? ` · Dispatch in ${config.dispatchDaysMin}–${config.dispatchDaysMax} days`
       : '';
 
-  const message = `Free delivery on orders of ${formatPaise(thresholdPaise)} or more${dispatch}`;
+  const message = `Free shipping over ${formatPaise(thresholdPaise)} · Print queue open${dispatch}`;
 
   return (
     <section
       aria-label="Shop announcement"
-      className="uts-marquee border-b border-line bg-band"
+      className="uts-marquee bg-accent text-accent-ink"
     >
       <div className="uts-marquee__track py-2">
         {/* The item carries the width; the link inside hugs its own text, so
@@ -52,7 +52,7 @@ export async function AnnouncementBar() {
         <div className="uts-marquee__item">
           <Link
             href="/policies/shipping"
-            className="font-mono text-2xs uppercase tracking-[0.12em] text-muted transition-colors hover:text-accent focus-visible:text-accent"
+            className="font-mono text-2xs font-bold uppercase tracking-[0.12em] text-accent-ink transition-opacity hover:opacity-80 focus-visible:opacity-80"
           >
             {message}
           </Link>
@@ -63,7 +63,7 @@ export async function AnnouncementBar() {
           link so there is no focusable element inside aria-hidden.
         */}
         <div aria-hidden="true" className="uts-marquee__item uts-marquee__dupe">
-          <span className="font-mono text-2xs uppercase tracking-[0.12em] text-muted">
+          <span className="font-mono text-2xs font-bold uppercase tracking-[0.12em] text-accent-ink">
             {message}
           </span>
         </div>

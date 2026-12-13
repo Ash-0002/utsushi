@@ -21,8 +21,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   // The one literal colour in the app: a meta tag cannot read a CSS variable.
   // Keep it in step with --void in src/styles/tokens.css.
-  themeColor: '#0C0D0F',
-  colorScheme: 'dark',
+  themeColor: '#FAF7F0',
+  colorScheme: 'light',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

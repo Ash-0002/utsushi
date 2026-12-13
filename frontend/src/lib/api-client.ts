@@ -6,6 +6,7 @@
  * component that throws takes the whole page (and the build) with it.
  */
 
+import type { SignInput, SignedUpload } from '@/lib/upload';
 import type {
   ApiErrorBody,
   ApiErrorEnvelope,
@@ -265,6 +266,9 @@ export async function createQuote(
   if (input.colourName) form.set('colourName', input.colourName);
   if (input.neededBy) form.set('neededBy', input.neededBy);
   if (input.fileKey) form.set('fileKey', input.fileKey);
+  if (input.fileName) form.set('fileName', input.fileName);
+  if (input.fileSizeBytes) form.set('fileSizeBytes', String(input.fileSizeBytes));
+  for (const key of input.referenceKeys ?? []) form.append('referenceKeys', key);
 
   let response: Response;
   try {
@@ -279,4 +283,27 @@ export async function createQuote(
     return { ok: false, error: networkError(err) };
   }
   return readEnvelope<CreatedQuote>(response);
+}
+
+/**
+ * Ask the API for a one-time upload link for a customer file. No login: the
+ * server rate-limits it and only ever signs into the private quote area.
+ */
+export async function signQuoteUpload(
+  input: SignInput,
+  options: RequestOptions = {},
+): Promise<ApiResult<SignedUpload>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${API_PREFIX}/uploads/sign`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? 10000),
+    });
+  } catch (err) {
+    return { ok: false, error: networkError(err) };
+  }
+  return readEnvelope<SignedUpload>(response);
 }

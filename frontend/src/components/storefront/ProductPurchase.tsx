@@ -54,7 +54,9 @@ export function ProductPurchase({ product }: ProductPurchaseProps) {
           <div className="mt-5">
             <p className="font-mono text-2xs font-bold uppercase text-dim">
               Colour
-              {selected ? <span className="ml-2 text-muted">{selected.colourName}</span> : null}
+              {selected ? (
+                <span className="ml-2 text-muted">&mdash; {selected.colourName}</span>
+              ) : null}
             </p>
             <div className="mt-3">
               <SwatchPicker
@@ -70,7 +72,7 @@ export function ProductPurchase({ product }: ProductPurchaseProps) {
           {label}
         </Button>
         <p className="mt-3 text-center font-mono text-2xs uppercase text-dim">
-          No account needed · Pay over WhatsApp
+          No account needed · Pay by UPI
         </p>
       </div>
 

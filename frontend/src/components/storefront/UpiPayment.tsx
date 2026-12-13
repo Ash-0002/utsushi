@@ -67,10 +67,7 @@ export function UpiPayment({
 
   return (
     <section className="rounded-lg border border-accent/40 bg-panel">
-      <h2 className="flex items-baseline justify-between border-b border-line px-5 py-3">
-        <span className="font-mono text-[11px] tracking-widest text-accent">PAY NOW</span>
-        <span className="font-mono text-lg font-bold text-accent">{formatPaise(totalPaise)}</span>
-      </h2>
+      <h2 className="sr-only">Pay {formatPaise(totalPaise)} for order {orderNumber}</h2>
 
       <div className="flex flex-col gap-6 px-5 py-6">
         {/* QR first from sm up: a desktop visitor has no other route. */}

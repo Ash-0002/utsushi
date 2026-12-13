@@ -65,7 +65,7 @@ export default function AdminQuotesPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; error: ApiErrorBody } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [fileLinks, setFileLinks] = useState<Record<string, string>>({});
+  const [fileLinks, setFileLinks] = useState<Record<string, { file?: string; photos: string[] }>>({});
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -150,12 +150,16 @@ export default function AdminQuotesPage() {
     const result = await getQuote(quote.id);
     setBusyId(null);
     if (result.ok) {
-      if (result.data.fileUrl) {
-        setFileLinks((prev) => ({ ...prev, [quote.id]: result.data.fileUrl as string }));
+      const photos = result.data.referenceImageUrls ?? [];
+      if (result.data.fileUrl || photos.length > 0) {
+        setFileLinks((prev) => ({
+          ...prev,
+          [quote.id]: { file: result.data.fileUrl ?? undefined, photos },
+        }));
       } else {
         setRowError({
           id: quote.id,
-          error: { code: 'NOT_FOUND', message: 'This quote has no model file.' },
+          error: { code: 'NOT_FOUND', message: 'No files could be linked. Check that image storage is set up.' },
         });
       }
       return;
@@ -234,28 +238,51 @@ export default function AdminQuotesPage() {
                       </p>
                     ) : null}
 
-                    {quote.fileName ? (
-                      <p className="mt-3 flex flex-wrap items-center gap-3">
-                        <span className="font-mono text-xs text-bone">{quote.fileName}</span>
+                    {quote.fileName || (quote.referenceImageCount ?? 0) > 0 ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-3">
+                        {quote.fileName ? (
+                          <span className="font-mono text-xs text-bone">{quote.fileName}</span>
+                        ) : null}
+                        {(quote.referenceImageCount ?? 0) > 0 ? (
+                          <span className="font-mono text-xs text-dim">
+                            {quote.referenceImageCount}{' '}
+                            {quote.referenceImageCount === 1 ? 'photo' : 'photos'}
+                          </span>
+                        ) : null}
                         {link ? (
-                          <a
-                            href={link}
-                            className="font-mono text-xs text-accent underline"
-                            rel="noreferrer"
-                            target="_blank"
-                          >
-                            Open file (link expires in 15 min)
-                          </a>
+                          <>
+                            {link.file ? (
+                              <a
+                                href={link.file}
+                                className="font-mono text-xs text-accent underline"
+                                rel="noreferrer"
+                                target="_blank"
+                              >
+                                Open model (expires in 15 min)
+                              </a>
+                            ) : null}
+                            {link.photos.map((url, i) => (
+                              <a
+                                key={url}
+                                href={url}
+                                className="font-mono text-xs text-accent underline"
+                                rel="noreferrer"
+                                target="_blank"
+                              >
+                                Photo {i + 1}
+                              </a>
+                            ))}
+                          </>
                         ) : (
                           <Button
                             variant="quiet"
                             disabled={busyId === quote.id}
                             onClick={() => void revealFile(quote)}
                           >
-                            Get download link
+                            Get download links
                           </Button>
                         )}
-                      </p>
+                      </div>
                     ) : null}
 
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">

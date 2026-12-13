@@ -16,7 +16,7 @@
 import { useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import { setOrderPayment, setOrderStatus } from '@/lib/admin-api';
-import type { AdminOrderDetail } from '@/types/admin';
+import type { AdminOrderDetail, AdminOrderEnvelope } from '@/types/admin';
 import type { ApiErrorBody, OrderStatus, PaymentStatus } from '@/types';
 import { Notice, Panel, OrderStatusPill, PaymentStatusPill } from './Chrome';
 import { ConfirmButton } from './ConfirmButton';
@@ -24,17 +24,30 @@ import { formatWhen, isDestructiveTransition, nextStatuses, transitionLabel } fr
 
 export function OrderStatusControl({
   order,
+  allowed,
   onUpdated,
 }: {
   order: AdminOrderDetail;
-  onUpdated: (next: AdminOrderDetail) => void;
+  /**
+   * The legal moves as the server reported them, or null when it did not
+   * say. Null is not the same as an empty array: empty means this status is
+   * terminal, null means we have to work it out ourselves.
+   */
+  allowed: OrderStatus[] | null;
+  onUpdated: (next: AdminOrderEnvelope) => void;
 }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<OrderStatus | null>(null);
   const [error, setError] = useState<ApiErrorBody | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  const options = nextStatuses(order.status);
+  /*
+   * The server's list, not nextStatuses(order.status). A second state
+   * machine here would be a second thing to keep in step with
+   * ARCHITECTURE.md §6, and the admin screen is exactly where being out of
+   * step shows up as a button that 409s.
+   */
+  const options = allowed ?? nextStatuses(order.status);
 
   async function move(to: OrderStatus) {
     setBusy(to);
@@ -116,7 +129,7 @@ export function OrderPaymentControl({
   onUpdated,
 }: {
   order: AdminOrderDetail;
-  onUpdated: (next: AdminOrderDetail) => void;
+  onUpdated: (next: AdminOrderEnvelope) => void;
 }) {
   const [reference, setReference] = useState(order.paymentRef ?? '');
   const [refError, setRefError] = useState<string | undefined>(undefined);

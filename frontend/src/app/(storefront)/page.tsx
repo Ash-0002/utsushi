@@ -1,37 +1,60 @@
+import Image from 'next/image';
 import Link from 'next/link';
 import { getCategories, getProducts } from '@/lib/api-client';
 import { buttonClasses } from '@/components/ui';
-import { CategoryTile, EmptyState, ProductGrid } from '@/components/storefront';
-import { SITE_NAME } from '@/lib/site';
+import { CategoryTile, EmptyState, ProductGrid, StudioReels } from '@/components/storefront';
 
 export const revalidate = 300;
 
-const MATERIALS = [
+const STEPS = [
   {
-    name: 'PLA+',
-    use: 'Desk objects, display pieces',
-    temp: 'Up to 55 °C',
-    note: 'Crisp detail, matte finish',
+    n: '01',
+    title: 'You order',
+    body: 'Pick the object and the colour, and pay by UPI.',
+    lead: true,
   },
   {
-    name: 'PETG',
-    use: 'Kitchen, bathroom, outdoors',
-    temp: 'Up to 75 °C',
-    note: 'Tougher, slight sheen',
+    n: '02',
+    title: 'We print it',
+    body: 'It goes on the printer that week, in PLA, PLA+, PETG.',
+    lead: false,
   },
   {
-    name: 'TPU',
-    use: 'Grips, feet, gaskets',
-    temp: 'Up to 70 °C',
-    note: 'Flexible, grippy',
+    n: '03',
+    title: 'It ships',
+    body: 'Dispatched from Noida in three to five days.',
+    lead: false,
   },
 ] as const;
 
-const STEPS = [
-  { n: '01', title: 'You order', body: 'Pick the object and the colour. Nothing is held in stock.' },
-  { n: '02', title: 'It prints', body: 'It goes on the printer that week, at the layer height on the page.' },
-  { n: '03', title: 'It ships', body: 'Packed, photographed and couriered from Noida.' },
-] as const;
+/** `01 / CATEGORIES` with an optional link on the right, over a hairline. */
+function SectionHead({
+  index,
+  title,
+  href,
+  linkLabel,
+}: {
+  index: string;
+  title: string;
+  href?: string;
+  linkLabel?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line pb-3">
+      <h2 className="font-mono text-xs font-bold uppercase tracking-[0.16em] text-muted">
+        {index} / {title}
+      </h2>
+      {href && linkLabel ? (
+        <Link
+          href={href}
+          className="font-mono text-2xs uppercase tracking-[0.1em] text-accent hover:underline"
+        >
+          {linkLabel}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
 
 export default async function HomePage() {
   const [categoriesResult, newestResult] = await Promise.all([
@@ -45,39 +68,70 @@ export default async function HomePage() {
   return (
     <>
       <section className="border-b border-line">
-        <div className="uts-container py-16 md:py-24">
-          <p className="font-mono text-2xs uppercase tracking-[0.2em] text-accent">
-            Noida · Made to order
-          </p>
-          <h1 className="mt-5 max-w-[22ch] text-display font-bold text-bone">
-            Small objects, printed to spec.
-          </h1>
-          <p className="mt-6 max-w-[56ch] text-base text-muted">
-            {SITE_NAME} prints everyday things one at a time. Every product page carries the
-            material, the layer height, the weight and the print time, because that is the
-            difference between a print and a parcel from a reseller.
-          </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Link href="/shop" className={buttonClasses('primary', 'lg')}>
-              Browse the shop
-            </Link>
-            <Link href="/custom" className={buttonClasses('ghost', 'lg')}>
-              Send your own file
-            </Link>
+        <div className="uts-container grid items-center gap-10 py-14 md:py-20 lg:grid-cols-[1.1fr_1fr] lg:gap-14">
+          <div>
+            <p className="font-mono text-2xs uppercase tracking-[0.2em] text-accent">
+              {'// Made to order in Noida'}
+            </p>
+            <h1 className="mt-5 max-w-[14ch] text-display font-bold text-bone">
+              Nothing here exists yet.
+            </h1>
+            <p className="mt-6 max-w-[52ch] text-base text-muted">
+              Every object is printed after you order it, in the colour you pick. That is why the
+              shelf is empty and the choice is not.
+            </p>
+            <div className="mt-9 flex flex-wrap gap-3">
+              <Link href="/shop" className={buttonClasses('primary', 'lg')}>
+                Browse the shop
+              </Link>
+              <Link href="/custom" className={buttonClasses('ghost', 'lg')}>
+                Upload an .stl
+              </Link>
+            </div>
+          </div>
+
+          <div className="flex gap-4">
+            <div
+              aria-hidden="true"
+              className="uts-layers w-4 shrink-0 rounded border border-line"
+            />
+            <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg border border-line bg-panel-2">
+              {/* <Image
+                src="/demo/poster-suzuka.webp"
+                alt="The Suzuka circuit poster, printed in red on cream"
+                fill
+                priority
+                sizes="(min-width: 1024px) 520px, 100vw"
+                className="object-cover"
+              /> */}
+            </div>
           </div>
         </div>
       </section>
 
       <section className="uts-section border-b border-line bg-band">
         <div className="uts-container">
-          <h2 className="font-mono text-sm font-bold uppercase tracking-[0.14em] text-dim">
-            Categories
-          </h2>
+          <SectionHead index="01" title="Categories" href="/shop" linkLabel="All objects" />
           {categories.length > 0 ? (
             <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
               {categories.map((category) => (
                 <CategoryTile key={category.id} category={category} />
               ))}
+              {/*
+               * The sixth tile. Five real categories leave a hole in a
+               * four-column grid, and "send your own file" is the one thing
+               * a visitor who found nothing should see next.
+               */}
+              <Link
+                href="/custom"
+                className="group relative flex min-h-[132px] flex-col justify-between overflow-hidden rounded-lg border border-accent/40 bg-accent/5 p-4 transition-[transform,border-color] duration-[180ms] hover:-translate-y-[5px] hover:border-accent"
+              >
+                <div className="uts-layers absolute inset-x-0 bottom-0 h-16 opacity-30" />
+                <h3 className="relative text-lg font-bold text-accent">Your own file</h3>
+                <p className="relative font-mono text-2xs uppercase tracking-[0.1em] text-muted">
+                  Quote in a day
+                </p>
+              </Link>
             </div>
           ) : (
             <div className="mt-6">
@@ -94,20 +148,10 @@ export default async function HomePage() {
 
       <section className="uts-section border-b border-line">
         <div className="uts-container">
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 className="font-mono text-sm font-bold uppercase tracking-[0.14em] text-dim">
-              New this week
-            </h2>
-            <Link
-              href="/shop"
-              className="font-mono text-2xs uppercase tracking-[0.1em] text-accent hover:underline"
-            >
-              Everything →
-            </Link>
-          </div>
+          <SectionHead index="02" title="New this week" href="/shop" linkLabel="See all" />
           <div className="mt-6">
             {newest.length > 0 ? (
-              <ProductGrid products={newest} />
+              <ProductGrid products={newest} roundWithCustomTile={false} />
             ) : (
               <EmptyState
                 title="No objects to show yet"
@@ -122,56 +166,31 @@ export default async function HomePage() {
 
       <section className="uts-section border-b border-line bg-band">
         <div className="uts-container">
-          <h2 className="font-mono text-sm font-bold uppercase tracking-[0.14em] text-dim">
-            Materials
+          <h2 className="font-mono text-xs font-bold uppercase tracking-[0.16em] text-muted">
+            03 / How it works
           </h2>
-          <div className="mt-6 overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[520px] border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-panel">
-                  <th scope="col" className="px-4 py-3 text-2xs font-bold uppercase text-dim">
-                    Material
-                  </th>
-                  <th scope="col" className="px-4 py-3 text-2xs font-bold uppercase text-dim">
-                    Good for
-                  </th>
-                  <th scope="col" className="px-4 py-3 text-2xs font-bold uppercase text-dim">
-                    Heat
-                  </th>
-                  <th scope="col" className="px-4 py-3 text-2xs font-bold uppercase text-dim">
-                    Feel
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {MATERIALS.map((material) => (
-                  <tr key={material.name} className="border-b border-line last:border-b-0">
-                    <td className="px-4 py-3 font-mono text-sm font-bold text-accent">
-                      {material.name}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-muted">{material.use}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">{material.temp}</td>
-                    <td className="px-4 py-3 text-sm text-muted">{material.note}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ol className="mt-7 grid gap-6 md:grid-cols-3">
+            {STEPS.map((step) => (
+              <li
+                key={step.n}
+                className={`border-l-2 pl-5 ${step.lead ? 'border-accent' : 'border-line-2'}`}
+              >
+                <p
+                  className={`font-mono text-2xs uppercase tracking-[0.14em] ${
+                    step.lead ? 'text-accent' : 'text-dim'
+                  }`}
+                >
+                  Step {step.n}
+                </p>
+                <h3 className="mt-2 text-lg font-bold text-bone">{step.title}</h3>
+                <p className="mt-2 text-sm text-muted">{step.body}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
-      <section className="uts-section">
-        <div className="uts-container grid gap-6 md:grid-cols-3">
-          {STEPS.map((step) => (
-            <div key={step.n} className="relative overflow-hidden rounded-lg border border-line bg-panel p-5">
-              <div className="uts-layers absolute inset-x-0 bottom-0 h-12 opacity-40" />
-              <p className="relative font-mono text-2xs font-bold uppercase text-accent">{step.n}</p>
-              <h3 className="relative mt-3 text-lg font-bold text-bone">{step.title}</h3>
-              <p className="relative mt-2 text-sm text-muted">{step.body}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+      <StudioReels />
     </>
   );
 }

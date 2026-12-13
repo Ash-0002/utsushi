@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Input, Select } from '@/components/ui';
+import { ImageUploadButton } from './ImageUploadButton';
 import { formatPaise } from '@/lib/money';
 import { listCategories } from '@/lib/admin-api';
 import type { AdminProduct, MediaWrite, ProductWrite, VariantWrite } from '@/types/admin';
@@ -42,6 +43,9 @@ interface MediaRow {
   url: string;
   alt: string;
   kind: MediaKind;
+  /** Set by an upload; kept from the server for images that already exist. */
+  width?: number;
+  height?: number;
 }
 
 interface FormState {
@@ -143,6 +147,8 @@ function fromProduct(product: AdminProduct): FormState {
       url: media.url,
       alt: media.alt,
       kind: media.kind,
+      ...(media.width ? { width: media.width } : {}),
+      ...(media.height ? { height: media.height } : {}),
     })),
   };
 }
@@ -303,6 +309,8 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
         url: row.url.trim(),
         alt: row.alt.trim(),
         kind: row.kind,
+        ...(row.width ? { width: row.width } : {}),
+        ...(row.height ? { height: row.height } : {}),
         position: index,
       }));
 
@@ -678,7 +686,25 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
                     }}
                   />
                 </div>
-                <div className="mt-3 flex justify-end">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <ImageUploadButton
+                    label={row.url ? 'Replace photo' : 'Upload photo'}
+                    onUploaded={(img) =>
+                      set(
+                        'media',
+                        form.media.map((m) =>
+                          m.key === row.key
+                            ? {
+                                ...m,
+                                url: img.url,
+                                width: img.width ?? undefined,
+                                height: img.height ?? undefined,
+                              }
+                            : m,
+                        ),
+                      )
+                    }
+                  />
                   <ConfirmButton
                     label="Remove image"
                     confirmLabel="Remove"

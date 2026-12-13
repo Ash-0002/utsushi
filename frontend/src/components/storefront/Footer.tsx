@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { SITE_NAME, SITE_TAGLINE, whatsappLink } from '@/lib/site';
+import { UtsushiWordmark } from '@/components/brand';
 
 const SHOP_LINKS = [
   { href: '/shop', label: 'All objects' },
@@ -20,11 +21,21 @@ export function Footer() {
 
   return (
     <footer className="mt-auto border-t border-line bg-band">
+      {/*
+       * Three claims, each one true today. "Cards and cash on delivery" and
+       * "no subscription" came off when the shop went UPI-only: a footer that
+       * promises a payment method the checkout does not offer is the site
+       * lying to a customer about money.
+       */}
+      <ul className="uts-container flex flex-wrap justify-between gap-x-8 gap-y-2 border-b border-line py-5 font-mono text-2xs uppercase tracking-[0.1em] text-muted">
+        <li>Printed in Noida, India</li>
+        <li>Pay by UPI</li>
+        <li>Broken on arrival → reprinted free</li>
+      </ul>
+
       <div className="uts-container grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <p className="font-mono text-sm font-bold uppercase tracking-[0.18em] text-bone">
-            {SITE_NAME}
-          </p>
+          <UtsushiWordmark className="h-[22px] w-auto" />
           <p className="mt-3 max-w-[34ch] text-sm text-muted">{SITE_TAGLINE}</p>
         </div>
 

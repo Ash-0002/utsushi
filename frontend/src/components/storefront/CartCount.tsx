@@ -32,11 +32,11 @@ export function CartCount() {
   return (
     <span
       className={cn(
-        'ml-2 inline-flex min-w-[20px] items-center justify-center rounded bg-accent px-1 font-mono text-2xs font-bold text-accent-ink transition-transform duration-[180ms]',
+        'inline-block font-mono text-xs font-bold text-accent transition-transform duration-[180ms]',
         bumped && 'scale-[1.35]',
       )}
     >
-      {count}
+      [{count}]
     </span>
   );
 }

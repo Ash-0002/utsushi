@@ -1,11 +1,10 @@
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
 import { formatPaise, discountPercent } from '@/lib/money';
-import { leadTimeLabel, primaryMedia } from '@/lib/specs';
+import { primaryMedia } from '@/lib/specs';
 import type { Product, Variant } from '@/types';
 import { Badge } from '@/components/ui';
 import { ProductMedia } from './ProductMedia';
-import { SpecLine } from './SpecLine';
 
 /** Non-interactive swatches: on a card they are information, not a control. */
 function SwatchRow({ variants }: { variants: readonly Variant[] }) {
@@ -68,15 +67,8 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
 
         <h3 className="mt-4 text-[15px] font-semibold leading-snug text-bone">{product.name}</h3>
 
-        <div className="mt-1 min-h-[14px]">
-          <SpecLine product={product} reveal />
-        </div>
-
-        <p className="mt-2 font-mono text-2xs uppercase text-muted">{leadTimeLabel(product)}</p>
-
-        <div className="mt-auto pt-4">
-          <div className="h-px bg-line" />
-          <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="mt-auto pt-3">
+          <div className="flex items-center justify-between gap-3">
             <p className="font-mono text-base font-bold text-accent">
               {formatPaise(product.pricePaise)}
               {product.compareAtPaise ? (

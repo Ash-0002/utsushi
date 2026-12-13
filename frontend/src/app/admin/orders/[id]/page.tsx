@@ -25,14 +25,54 @@ import {
   formatDay,
   formatWhen,
 } from '@/components/admin';
-import type { AdminOrderDetail } from '@/types/admin';
+import type { AdminOrderDetail, AdminOrderEnvelope } from '@/types/admin';
+import type { OrderStatus } from '@/types';
 import type { ApiErrorBody } from '@/types';
+
+/**
+ * Reads allowedTransitions off a response without trusting that it is there.
+ *
+ * The type says it always is. The type cannot make a running server agree:
+ * a backend that has not been restarted since these endpoints were unified
+ * still answers a payment PATCH with the bare order, and the first version
+ * of this page stored that undefined and crashed on `options.length` the
+ * moment anyone marked an order paid. Anything arriving over the wire is
+ * input, whatever its declared type claims.
+ */
+function transitionsFrom(data: AdminOrderEnvelope): OrderStatus[] | null {
+  const list = (data as Partial<AdminOrderEnvelope>).allowedTransitions;
+  if (Array.isArray(list)) return list;
+  console.warn(
+    '[admin] response carried no allowedTransitions; falling back to the ' +
+      'local state machine. Usually means the API is an older build than ' +
+      'this page — restart the Go server.',
+  );
+  return null;
+}
 
 export default function AdminOrderDetailPage() {
   const params = useParams<{ id: string }>();
   const id = typeof params?.id === 'string' ? params.id : '';
 
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
+
+  /*
+
+   * Which moves are legal comes from the server, not from a copy of the
+
+   * state machine kept here. Two copies drift, and the one that drifts is
+
+   * always the one that offers a button the API then refuses.
+
+   */
+
+  /*
+   * `null` means "the server did not tell us", which is different from "no
+   * moves are legal". The control falls back to its own state machine for
+   * null and renders nothing for an empty array, so a terminal order and an
+   * old backend do not look the same on screen.
+   */
+  const [allowed, setAllowed] = useState<OrderStatus[] | null>(null);
   const [error, setError] = useState<ApiErrorBody | null>(null);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -42,8 +82,17 @@ export default function AdminOrderDetailPage() {
   /* A PATCH response is merged rather than swapped in: if the backend answers
    * a status change with a thinner payload than the detail read, the address
    * and items on screen must not vanish. */
-  const applyUpdate = useCallback((next: AdminOrderDetail) => {
-    setOrder((prev) => (prev ? { ...prev, ...next } : next));
+  const applyUpdate = useCallback((next: AdminOrderEnvelope) => {
+    /*
+     * `next.order ?? next` because an un-restarted backend answers the
+     * payment and note PATCHes with the bare order rather than the
+     * envelope. Spreading an undefined would be silent: React would keep
+     * rendering the pre-change order and the operator would think the
+     * update had not saved, when in fact it had.
+     */
+    const order = (next.order ?? (next as unknown as AdminOrderDetail)) || null;
+    setOrder((prev) => (prev && order ? { ...prev, ...order } : order));
+    setAllowed(transitionsFrom(next));
   }, []);
 
   useEffect(() => {
@@ -55,8 +104,10 @@ export default function AdminOrderDetailPage() {
       const result = await getOrder(id);
       if (cancelled) return;
       setLoading(false);
-      if (result.ok) setOrder(result.data);
-      else setError(result.error);
+      if (result.ok) {
+        setOrder(result.data.order);
+        setAllowed(transitionsFrom(result.data));
+      } else setError(result.error);
     })();
     return () => {
       cancelled = true;
@@ -183,7 +234,7 @@ export default function AdminOrderDetailPage() {
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">
-            <OrderStatusControl order={order} onUpdated={applyUpdate} />
+            <OrderStatusControl order={order} allowed={allowed} onUpdated={applyUpdate} />
             <OrderPaymentControl order={order} onUpdated={applyUpdate} />
           </div>
         </div>
