@@ -28,14 +28,15 @@ func (r *QuoteRepo) Create(ctx context.Context, q *models.Quote) error {
 	const stmt = `
 		INSERT INTO quote_requests
 		    (name, phone, email, description, material, colour_name, finish,
-		     quantity, needed_by, file_url, file_name, file_size_bytes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		     quantity, needed_by, file_url, file_name, file_size_bytes,
+		     reference_image_urls)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING id, reference, status, created_at, updated_at`
 
 	return r.db.Pool.QueryRow(ctx, stmt,
 		q.Name, q.Phone, q.Email, q.Description, q.Material, q.ColourName,
 		q.Finish, q.Quantity, q.NeededBy, q.FileURL, q.FileName,
-		q.FileSizeBytes,
+		q.FileSizeBytes, q.ReferenceImageURLs,
 	).Scan(&q.ID, &q.Reference, &q.Status, &q.CreatedAt, &q.UpdatedAt)
 }
 
@@ -161,5 +162,6 @@ func scanQuote(rows pgx.Rows) (*models.Quote, error) {
 	if q.ReferenceImageURLs == nil {
 		q.ReferenceImageURLs = []string{}
 	}
+	q.ReferenceImageCount = len(q.ReferenceImageURLs)
 	return &q, nil
 }

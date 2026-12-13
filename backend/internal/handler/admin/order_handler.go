@@ -54,13 +54,31 @@ func (h *OrderHandler) Get(c *gin.Context) {
 		h.fail(c, "get order", err)
 		return
 	}
-	response.OK(c, gin.H{
+	response.OK(c, orderEnvelope(order))
+}
+
+// orderEnvelope is what every admin order endpoint returns: the order, plus
+// the moves now legal from its status.
+//
+// All four of GET, status, payment and note answer with this same shape. They
+// did not always: GET and status were nested while payment and note returned
+// the bare order, and the admin detail page -- written against the flat
+// shape -- read `order.items` off the envelope and crashed with "Cannot read
+// properties of undefined". Three shapes on one resource means every caller
+// has to remember which endpoint is which, and eventually one of them does
+// not.
+//
+// allowedTransitions is included even where a change cannot affect it, such
+// as a payment or a note. It costs one map lookup, and it means the caller
+// never has to decide whether this particular response carries it.
+func orderEnvelope(order *models.Order) gin.H {
+	return gin.H{
 		"order": order,
 		// The screen renders only the moves the state machine allows, so an
 		// illegal transition is not offered in the first place. The 409
-		// below is the backstop for a stale tab.
+		// elsewhere is the backstop for a stale tab.
 		"allowedTransitions": service.AllowedTransitions(order.Status),
-	})
+	}
 }
 
 type statusRequest struct {
@@ -92,10 +110,7 @@ func (h *OrderHandler) Status(c *gin.Context) {
 		h.fail(c, "set order status", err)
 		return
 	}
-	response.OK(c, gin.H{
-		"order":              order,
-		"allowedTransitions": service.AllowedTransitions(order.Status),
-	})
+	response.OK(c, orderEnvelope(order))
 }
 
 type paymentRequest struct {
@@ -125,7 +140,7 @@ func (h *OrderHandler) Payment(c *gin.Context) {
 		h.fail(c, "set order payment", err)
 		return
 	}
-	response.OK(c, order)
+	response.OK(c, orderEnvelope(order))
 }
 
 type noteRequest struct {
@@ -149,5 +164,5 @@ func (h *OrderHandler) Note(c *gin.Context) {
 		h.fail(c, "set order note", err)
 		return
 	}
-	response.OK(c, order)
+	response.OK(c, orderEnvelope(order))
 }

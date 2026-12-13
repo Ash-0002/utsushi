@@ -311,8 +311,8 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, current, next,
 // towards Password1! and a long passphrase beats both.
 func ValidatePasswordStrength(password string) error {
 	switch {
-	case len(password) < 4:
-		return errors.New("Use at least 4 characters.")
+	case len(password) < 12:
+		return errors.New("Use at least 12 characters.")
 	case len(password) > 200:
 		return errors.New("That is longer than 200 characters.")
 	default:

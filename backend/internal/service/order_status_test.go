@@ -49,3 +49,36 @@ func TestAllowedTransitionsNeverNil(t *testing.T) {
 		}
 	}
 }
+
+// TestAllowedTransitionsReturnsACopy is a regression test for a real bug.
+//
+// AllowedTransitions used to return orderTransitions' own slice. Because that
+// map is package-level and shared by every request, a caller that wrote to
+// the returned value rewrote the state machine for the whole process: after
+// one assignment, received -> queued was refused and received -> whatever the
+// caller wrote was permitted. Nothing in order_events would have explained it.
+func TestAllowedTransitionsReturnsACopy(t *testing.T) {
+	first := AllowedTransitions("received")
+	if len(first) == 0 {
+		t.Fatal("AllowedTransitions(received) is empty; the fixture is wrong")
+	}
+
+	// Mutate what the caller was handed, the way a careless sort or an
+	// in-place filter on the admin's button list would.
+	first[0] = "MUTATED"
+	first = append(first, "ALSO_MUTATED")
+	_ = first
+
+	second := AllowedTransitions("received")
+	for _, got := range second {
+		if got == "MUTATED" || got == "ALSO_MUTATED" {
+			t.Fatalf("AllowedTransitions(received) = %v: the caller's write reached the state machine", second)
+		}
+	}
+	if !CanTransition("received", "queued") {
+		t.Error("received -> queued is no longer allowed after a caller mutated an earlier result")
+	}
+	if CanTransition("received", "MUTATED") {
+		t.Error("a caller's write created a new legal transition")
+	}
+}

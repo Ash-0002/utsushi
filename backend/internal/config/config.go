@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,6 +38,8 @@ type Config struct {
 
 	Razorpay RazorpayConfig
 
+	OrderAlert OrderAlertConfig
+
 	RevalidateURL    string
 	RevalidateSecret string
 }
@@ -45,13 +49,20 @@ type R2Config struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	Bucket          string
-	PublicBaseURL   string
+	// PrivateBucket holds customer files and must not have public access.
+	// Optional: when empty, customer files fall back to Bucket.
+	PrivateBucket string
+	PublicBaseURL string
+	// Endpoint is for local development against a stand-in server. Empty
+	// means Cloudflare.
+	Endpoint string
 }
 
 // Enabled reports whether object storage is configured. Upload endpoints
 // return 503 rather than panicking when it is not.
 func (r R2Config) Enabled() bool {
-	return r.AccountID != "" && r.AccessKeyID != "" && r.Bucket != ""
+	return r.AccountID != "" && r.AccessKeyID != "" &&
+		r.SecretAccessKey != "" && r.Bucket != ""
 }
 
 type RazorpayConfig struct {
@@ -65,6 +76,33 @@ type RazorpayConfig struct {
 func (r RazorpayConfig) Enabled() bool {
 	return r.KeyID != "" && r.KeySecret != ""
 }
+
+// defaultAdminBaseURL matches the frontend in development, where the admin
+// panel is served from /admin by the same Next app as the shop.
+const defaultAdminBaseURL = "http://localhost:3000/admin"
+
+// OrderAlertConfig is the owner's "an order just came in" email.
+type OrderAlertConfig struct {
+	// APIKey is the Resend key. It is the on/off switch for the whole
+	// feature: without it nothing is sent and no order is affected.
+	APIKey string
+	// To is the mailbox that wants the alerts -- the owner's.
+	To string
+	// From must be an address on a domain verified with the provider.
+	From string
+	// AdminBaseURL is the admin panel's base. The alert links to
+	// <AdminBaseURL>/orders/<id>, which is the route the panel serves.
+	AdminBaseURL string
+	// Endpoint and Timeout are not read from the environment. They exist so a
+	// test can point the sender at an httptest server with a short deadline;
+	// an empty Endpoint means the provider's real one.
+	Endpoint string
+	Timeout  time.Duration
+}
+
+// Enabled reports whether order alerts will be sent. False is the default and
+// the safe state: checkout behaves exactly as it did before this feature.
+func (o OrderAlertConfig) Enabled() bool { return o.APIKey != "" }
 
 func (c Config) IsProduction() bool { return c.Env == "production" }
 
@@ -120,13 +158,21 @@ func Load() (*Config, error) {
 			AccountID:       os.Getenv("R2_ACCOUNT_ID"),
 			AccessKeyID:     os.Getenv("R2_ACCESS_KEY_ID"),
 			SecretAccessKey: os.Getenv("R2_SECRET_ACCESS_KEY"),
-			Bucket:          os.Getenv("R2_BUCKET"),
+			Bucket:          strings.TrimSpace(os.Getenv("R2_BUCKET")),
+			PrivateBucket:   strings.TrimSpace(os.Getenv("R2_PRIVATE_BUCKET")),
+			Endpoint:        strings.TrimSpace(os.Getenv("R2_ENDPOINT")),
 			PublicBaseURL:   strings.TrimRight(os.Getenv("R2_PUBLIC_BASE_URL"), "/"),
 		},
 		Razorpay: RazorpayConfig{
 			KeyID:         os.Getenv("RAZORPAY_KEY_ID"),
 			KeySecret:     os.Getenv("RAZORPAY_KEY_SECRET"),
 			WebhookSecret: os.Getenv("RAZORPAY_WEBHOOK_SECRET"),
+		},
+		OrderAlert: OrderAlertConfig{
+			APIKey:       strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+			To:           strings.TrimSpace(os.Getenv("ORDER_ALERT_TO")),
+			From:         strings.TrimSpace(os.Getenv("ORDER_ALERT_FROM")),
+			AdminBaseURL: strings.TrimRight(envOr("ADMIN_BASE_URL", defaultAdminBaseURL), "/"),
 		},
 	}
 
@@ -175,6 +221,32 @@ func Load() (*Config, error) {
 		problems = append(problems, "WHATSAPP_NUMBER is required in production")
 	}
 
+	// A half-configured alert is worse than no alert: the server starts, every
+	// order looks fine, and the owner only finds out that nothing was ever
+	// sent by missing an order. So a key with no recipient refuses to boot.
+	if cfg.OrderAlert.Enabled() {
+		switch {
+		case cfg.OrderAlert.To == "":
+			problems = append(problems,
+				"ORDER_ALERT_TO is required when RESEND_API_KEY is set: an alert with no recipient never sends")
+		case !looksLikeEmailAddress(cfg.OrderAlert.To):
+			problems = append(problems,
+				`ORDER_ALERT_TO must be an email address, such as "owner@utsushi.in"`)
+		}
+		switch {
+		case cfg.OrderAlert.From == "":
+			problems = append(problems,
+				"ORDER_ALERT_FROM is required when RESEND_API_KEY is set: Resend rejects a send with no sender")
+		case !looksLikeEmailAddress(cfg.OrderAlert.From):
+			problems = append(problems,
+				`ORDER_ALERT_FROM must be an email address on a domain verified with Resend, such as "Utsushi <orders@utsushi.in>"`)
+		}
+		if !isAbsoluteHTTPURL(cfg.OrderAlert.AdminBaseURL) {
+			problems = append(problems,
+				`ADMIN_BASE_URL must be an absolute http(s) URL, such as "https://utsushi.in/admin": the alert links to the order there`)
+		}
+	}
+
 	if len(problems) > 0 {
 		hint := ""
 		if !dotEnvFound() {
@@ -219,6 +291,37 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return out
+}
+
+// looksLikeEmailAddress is a sanity check, not a validator: the provider
+// decides what it will accept, and the only job here is to catch the obvious
+// mistakes -- a name with no address, a stray comma, a missing domain -- while
+// the process can still refuse to start. The "Utsushi <orders@utsushi.in>"
+// form is allowed because Resend accepts it for From.
+func looksLikeEmailAddress(raw string) bool {
+	addr, err := mail.ParseAddress(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	at := strings.LastIndexByte(addr.Address, '@')
+	if at <= 0 {
+		return false
+	}
+	// net/mail is happy with "owner@localhost"; a public mailbox has a dot.
+	domain := addr.Address[at+1:]
+	return strings.Contains(domain, ".") &&
+		!strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
+// isAbsoluteHTTPURL reports whether s is a link that would work in an email.
+// A relative path renders as text in a mail client, which is the failure this
+// catches at boot rather than in the owner's inbox.
+func isAbsoluteHTTPURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // dotEnvFound reports whether a .env exists near the working directory. It is

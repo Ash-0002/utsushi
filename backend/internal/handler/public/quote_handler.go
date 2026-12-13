@@ -41,6 +41,8 @@ type createQuoteRequest struct {
 	FileKey       string `json:"fileKey"       form:"fileKey"`
 	FileName      string `json:"fileName"      form:"fileName"`
 	FileSizeBytes int64  `json:"fileSizeBytes" form:"fileSizeBytes"`
+	// Photo keys. A form posts the field once per photo; JSON sends an array.
+	ReferenceKeys []string `json:"referenceKeys" form:"referenceKeys"`
 }
 
 // Create accepts a custom print request from /custom.
@@ -66,6 +68,7 @@ func (h *QuoteHandler) Create(c *gin.Context) {
 		FileKey:       req.FileKey,
 		FileName:      req.FileName,
 		FileSizeBytes: req.FileSizeBytes,
+		ReferenceKeys: req.ReferenceKeys,
 	})
 	if err != nil {
 		h.fail(c, "create quote", err)

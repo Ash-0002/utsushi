@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ash-0002/utsushi/backend/internal/models"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
+	"github.com/Ash-0002/utsushi/backend/internal/validator"
 )
 
 const (
@@ -101,6 +102,17 @@ func normaliseFilter(f *models.ProductFilter) error {
 	// The cart posts one id per line; 50 is well past any real cart.
 	if len(f.IDs) > 50 {
 		fields["ids"] = "Too many ids in one request."
+	}
+
+	// Every id becomes a bind parameter for products.id, which is a uuid.
+	// Postgres refuses a malformed one outright instead of matching no rows,
+	// so a stale or garbled entry in a visitor's cart is a 500 unless it is
+	// caught here.
+	for _, id := range f.IDs {
+		if !validator.IsUUID(id) {
+			fields["ids"] = "One of those product ids is not valid."
+			break
+		}
 	}
 
 	if f.Page < 1 {

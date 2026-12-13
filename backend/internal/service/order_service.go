@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Ash-0002/utsushi/backend/internal/models"
+	"github.com/Ash-0002/utsushi/backend/internal/notify"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
 	"github.com/Ash-0002/utsushi/backend/internal/validator"
 )
@@ -16,7 +18,9 @@ import (
 const (
 	maxOrderLines    = 20
 	maxLineQuantity  = 50
-	fallbackShipping = 6000   // paise
+	fallbackShipping = 6000 // paise
+	// shopTimezone is the shop's wall clock: Noida, Uttar Pradesh.
+	shopTimezone     = "Asia/Kolkata"
 	fallbackFreeOver = 150000 // paise
 	fallbackDispatch = 5      // days
 )
@@ -27,11 +31,26 @@ type OrderService struct {
 	settings *repository.SettingsRepo
 	// whatsAppFallback is used when the settings row is empty.
 	whatsAppFallback string
+	// alerts emails the owner when an order is placed. Nil, or configured
+	// without an API key, means the feature is off and checkout is unchanged.
+	alerts notify.Sender
+	// adminBaseURL is where the alert's "open this order" link points.
+	adminBaseURL string
+	log          *slog.Logger
 }
 
 func NewOrderService(o *repository.OrderRepo, p *repository.ProductRepo,
-	s *repository.SettingsRepo, whatsApp string) *OrderService {
-	return &OrderService{orders: o, products: p, settings: s, whatsAppFallback: whatsApp}
+	s *repository.SettingsRepo, whatsApp string,
+	alerts notify.Sender, adminBaseURL string, log *slog.Logger) *OrderService {
+	return &OrderService{
+		orders:           o,
+		products:         p,
+		settings:         s,
+		whatsAppFallback: whatsApp,
+		alerts:           alerts,
+		adminBaseURL:     adminBaseURL,
+		log:              log,
+	}
 }
 
 // CreatedOrder is what the checkout screen needs back.
@@ -180,7 +199,30 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 	if longestLead == 0 {
 		longestLead = repository.IntSetting(settings, "dispatch_days_max", fallbackDispatch)
 	}
-	dispatch := time.Now().AddDate(0, 0, longestLead)
+	/*
+	 * Counted from the shop's calendar day, not the server's.
+	 *
+	 * dispatch_by is a DATE, and this used to be time.Now() in whatever zone
+	 * the process happened to run in. Hosted in UTC that is wrong for five
+	 * and a half hours out of every twenty-four: between 00:00 and 05:30 IST
+	 * it is still yesterday in UTC, so every order placed overnight -- when a
+	 * good share of Instagram orders arrive -- promised dispatch a day
+	 * earlier than intended, and the shop would miss a date it never meant to
+	 * give.
+	 *
+	 * Asia/Kolkata is already this codebase's definition of the shop's wall
+	 * clock; dashboard_repo.go fixes the same zone so that "today's revenue"
+	 * means today in Noida. This makes the promise agree with it.
+	 *
+	 * If the zone database is unavailable the server's own clock is used
+	 * rather than failing the order: a date that may be a day early still
+	 * beats refusing to take the money.
+	 */
+	now := time.Now()
+	if shopZone, err := time.LoadLocation(shopTimezone); err == nil {
+		now = now.In(shopZone)
+	}
+	dispatch := now.AddDate(0, 0, longestLead)
 	order.DispatchBy = &dispatch
 
 	if err := s.orders.Create(ctx, order, in.IdempotencyKey); err != nil {
@@ -194,6 +236,12 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 		}
 		return nil, fmt.Errorf("create order: %w", err)
 	}
+
+	// The row is committed. Only now, and only for an order that is genuinely
+	// new -- a repeat submission returns above, so the owner is not emailed
+	// twice about one order. This hands off to a goroutine and returns at
+	// once; see notifyOrderPlaced for why it cannot touch this request.
+	s.notifyOrderPlaced(ctx, order)
 
 	return s.decorate(ctx, order)
 }
@@ -338,8 +386,17 @@ func validateNewOrder(in *models.NewOrder) error {
 	}
 
 	for i, l := range in.Lines {
-		if strings.TrimSpace(l.ProductID) == "" {
+		// The product id is looked up with `products.id = ANY($1)`, so a
+		// malformed one is not a miss: Postgres refuses the parameter and the
+		// whole checkout fails with a 500. The message is the same one an
+		// id that no longer exists gets, because to the customer holding a
+		// stale cart the two are the same situation.
+		switch {
+		case strings.TrimSpace(l.ProductID) == "":
 			fields[fmt.Sprintf("items.%d.productId", i)] = "Missing product."
+		case !validator.IsUUID(strings.TrimSpace(l.ProductID)):
+			fields[fmt.Sprintf("items.%d.productId", i)] =
+				"This product is no longer available."
 		}
 		if strings.TrimSpace(l.VariantID) == "" {
 			fields[fmt.Sprintf("items.%d.variantId", i)] = "Choose a colour."

@@ -25,6 +25,7 @@ var wantRoutes = []string{
 	"POST /api/v1/orders",
 	"GET /api/v1/orders/:orderNumber",
 	"POST /api/v1/quotes",
+	"POST /api/v1/uploads/sign",
 
 	// Admin authentication. The first three are deliberately outside
 	// RequireAdmin: login has no token yet, and refresh and logout are
@@ -60,6 +61,8 @@ var wantRoutes = []string{
 	"GET /api/v1/admin/quotes",
 	"GET /api/v1/admin/quotes/:id",
 	"PATCH /api/v1/admin/quotes/:id",
+
+	"POST /api/v1/admin/uploads/sign",
 
 	"GET /api/v1/admin/settings",
 	"PUT /api/v1/admin/settings",

@@ -20,11 +20,13 @@ type Quote struct {
 	FileName           *string    `json:"fileName,omitempty"`
 	FileSizeBytes      *int64     `json:"fileSizeBytes,omitempty"`
 	ReferenceImageURLs []string   `json:"referenceImageUrls"`
-	Status             string     `json:"status"`
-	QuotedPricePaise   *int       `json:"quotedPricePaise,omitempty"`
-	AdminNote          *string    `json:"adminNote,omitempty"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	UpdatedAt          time.Time  `json:"updatedAt"`
+	// ReferenceImageCount lets the list say "3 photos" without sending keys.
+	ReferenceImageCount int       `json:"referenceImageCount"`
+	Status              string    `json:"status"`
+	QuotedPricePaise    *int      `json:"quotedPricePaise,omitempty"`
+	AdminNote           *string   `json:"adminNote,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 // NewQuote is the validated public input. The customer never supplies a
@@ -42,6 +44,8 @@ type NewQuote struct {
 	FileKey       string
 	FileName      string
 	FileSizeBytes int64
+	// ReferenceKeys are customer photo keys, at most four.
+	ReferenceKeys []string
 }
 
 // QuoteFilter is the parsed admin list query.

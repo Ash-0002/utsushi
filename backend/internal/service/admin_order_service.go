@@ -63,11 +63,21 @@ func CanTransition(from, to string) bool {
 
 // AllowedTransitions is what the admin screen renders as buttons, so an
 // illegal move is not offered in the first place.
+//
+// It returns a copy. Handing the caller orderTransitions' own slice makes the
+// state machine writable from anywhere in the process: one assignment or
+// append to the returned value rewrites what every later order is allowed to
+// do, and nothing in the audit log would say why. The map is package-level
+// and shared by every request, so the copy is the only thing keeping it
+// immutable.
 func AllowedTransitions(from string) []string {
-	out := orderTransitions[from]
-	if out == nil {
-		return []string{}
-	}
+	allowed := orderTransitions[from]
+	// make, not append to a nil slice: a status with no moves out of it must
+	// give an empty slice rather than a nil, because the admin screen renders
+	// these and a nil would be a JSON null instead of an empty row of
+	// controls.
+	out := make([]string, len(allowed))
+	copy(out, allowed)
 	return out
 }
 

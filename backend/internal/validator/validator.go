@@ -13,6 +13,8 @@ var (
 	digitsRe  = regexp.MustCompile(`^[0-9]{10,15}$`)
 	slugRe    = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	hexRe     = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	uuidRe    = regexp.MustCompile(
+		`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
 // NormalisePhone strips the decoration Indian customers actually type:
@@ -35,6 +37,15 @@ func NormalisePhone(raw string) string {
 		return d
 	}
 }
+
+// IsUUID reports whether s is the canonical 8-4-4-4-12 form.
+//
+// This is a validation rule and not a nicety. An id that reaches a uuid
+// column in any other shape does not match nothing: Postgres refuses the
+// parameter and the whole query fails, so an unchecked id from a request body
+// is a 500 rather than a field error. Anything that puts a caller-supplied id
+// into a query must come through here first.
+func IsUUID(s string) bool { return uuidRe.MatchString(s) }
 
 func IsPhone(normalised string) bool { return digitsRe.MatchString(normalised) }
 func IsPincode(s string) bool        { return pincodeRe.MatchString(s) }

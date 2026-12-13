@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ash-0002/utsushi/backend/internal/models"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
+	"github.com/Ash-0002/utsushi/backend/internal/storage"
 	"github.com/Ash-0002/utsushi/backend/internal/validator"
 )
 
@@ -15,6 +16,7 @@ const (
 	maxQuoteQuantity = 1000
 	quotePageLimit   = 20
 	maxQuotePageSize = 50
+	maxReferenceKeys = 4
 )
 
 // The vocabularies below mirror the CHECK constraints in migration 0005. They
@@ -35,10 +37,13 @@ var (
 
 type QuoteService struct {
 	quotes *repository.QuoteRepo
+	// files signs reads of customer uploads for the admin screen. May be nil
+	// or disabled: quotes still work, the file link is just absent.
+	files *UploadService
 }
 
-func NewQuoteService(q *repository.QuoteRepo) *QuoteService {
-	return &QuoteService{quotes: q}
+func NewQuoteService(q *repository.QuoteRepo, files *UploadService) *QuoteService {
+	return &QuoteService{quotes: q, files: files}
 }
 
 // Create validates and stores a custom-print request.
@@ -110,8 +115,18 @@ func (s *QuoteService) Create(ctx context.Context, in models.NewQuote) (*models.
 		}
 	}
 
-	if in.FileKey != "" && !validator.InRange(in.FileKey, 1, 400) {
-		fields["fileKey"] = "That file reference does not look right."
+	// A key is only ever one we issued. See storage.IsQuoteModelKey.
+	if in.FileKey != "" && !storage.IsQuoteModelKey(in.FileKey) && !storage.IsQuoteImageKey(in.FileKey) {
+		fields["fileKey"] = "That file reference does not look right. Please upload it again."
+	}
+	if len(in.ReferenceKeys) > maxReferenceKeys {
+		fields["referenceKeys"] = fmt.Sprintf("Up to %d photos.", maxReferenceKeys)
+	}
+	for _, k := range in.ReferenceKeys {
+		if !storage.IsQuoteImageKey(k) {
+			fields["referenceKeys"] = "A photo reference does not look right. Please upload it again."
+			break
+		}
 	}
 
 	if len(fields) > 0 {
@@ -130,6 +145,8 @@ func (s *QuoteService) Create(ctx context.Context, in models.NewQuote) (*models.
 		NeededBy:    neededBy,
 		FileURL:     optional(in.FileKey),
 		FileName:    optional(in.FileName),
+
+		ReferenceImageURLs: append([]string{}, in.ReferenceKeys...),
 	}
 	if in.FileSizeBytes > 0 {
 		size := in.FileSizeBytes
@@ -173,6 +190,9 @@ func (s *QuoteService) List(ctx context.Context, f models.QuoteFilter) (*QuoteLi
 	if err != nil {
 		return nil, fmt.Errorf("list quotes: %w", err)
 	}
+	for i := range quotes {
+		stripKeys(&quotes[i])
+	}
 	return &QuoteList{Quotes: quotes, Total: total, Page: f.Page, Limit: f.Limit}, nil
 }
 
@@ -184,7 +204,45 @@ func (s *QuoteService) Get(ctx context.Context, id string) (*models.Quote, error
 	if q == nil {
 		return nil, ErrNotFound
 	}
+	s.signReads(q)
 	return q, nil
+}
+
+// signReads swaps stored keys for 15-minute read links. If storage is off or
+// a key is not ours the field is simply dropped: the admin sees "no file"
+// rather than a broken link, and nothing unsigned ever leaves the server.
+func (s *QuoteService) signReads(q *models.Quote) {
+	sign := func(key string) string {
+		if s.files == nil || !s.files.Enabled() {
+			return ""
+		}
+		u, err := s.files.ReadURL(key)
+		if err != nil {
+			return ""
+		}
+		return u
+	}
+	if q.FileURL != nil {
+		if u := sign(*q.FileURL); u != "" {
+			q.FileURL = &u
+		} else {
+			q.FileURL = nil
+		}
+	}
+	urls := make([]string, 0, len(q.ReferenceImageURLs))
+	for _, k := range q.ReferenceImageURLs {
+		if u := sign(k); u != "" {
+			urls = append(urls, u)
+		}
+	}
+	q.ReferenceImageURLs = urls
+}
+
+// stripKeys is the list view: names and counts are useful, storage keys are
+// not, and signing 50 rows per page would be wasteful.
+func stripKeys(q *models.Quote) {
+	q.FileURL = nil
+	q.ReferenceImageURLs = []string{}
 }
 
 // Update applies the owner's reply: a status, a price, a private note.
@@ -218,5 +276,6 @@ func (s *QuoteService) Update(ctx context.Context, id string, p models.QuotePatc
 	if q == nil {
 		return nil, ErrNotFound
 	}
+	stripKeys(q)
 	return q, nil
 }

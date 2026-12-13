@@ -46,6 +46,10 @@ func (b base) fail(c *gin.Context, op string, err error) {
 		response.NotFound(c, "We could not find that.")
 	case errors.Is(err, service.ErrConflict):
 		response.Conflict(c, conflictMessage(err))
+	case errors.Is(err, service.ErrUnavailable):
+		// Written for the owner, who is the only person who reaches here.
+		response.Error(c, http.StatusServiceUnavailable, response.CodeUnavailable,
+			"Image storage is not set up. Check the R2 values in backend/.env, then restart the API.")
 	default:
 		b.log.Error(op+" failed",
 			"request_id", middleware.RequestIDOf(c),

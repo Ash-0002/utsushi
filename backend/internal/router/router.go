@@ -13,9 +13,11 @@ import (
 	"github.com/Ash-0002/utsushi/backend/internal/handler/admin"
 	"github.com/Ash-0002/utsushi/backend/internal/handler/public"
 	"github.com/Ash-0002/utsushi/backend/internal/middleware"
+	"github.com/Ash-0002/utsushi/backend/internal/notify"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
 	"github.com/Ash-0002/utsushi/backend/internal/response"
 	"github.com/Ash-0002/utsushi/backend/internal/service"
+	"github.com/Ash-0002/utsushi/backend/internal/storage"
 )
 
 func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
@@ -52,11 +54,54 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	settingsRepo := repository.NewSettingsRepo(database)
 	dashboardRepo := repository.NewDashboardRepo(database)
 
+	// The owner's order alert email. Built once, and the one place that says
+	// out loud whether it is switched on: a line per order would be noise,
+	// and a server that quietly sends nothing is how the owner misses a sale.
+	alertSender := notify.New(notify.Config{
+		APIKey:   cfg.OrderAlert.APIKey,
+		From:     cfg.OrderAlert.From,
+		To:       cfg.OrderAlert.To,
+		Endpoint: cfg.OrderAlert.Endpoint,
+		Timeout:  cfg.OrderAlert.Timeout,
+	})
+	if alertSender.Enabled() {
+		log.Info("order alert emails enabled", "to", cfg.OrderAlert.To)
+	} else {
+		log.Info("order alert emails disabled",
+			"reason", "RESEND_API_KEY is not set",
+			"effect", "orders are taken as before and nothing is emailed")
+	}
+
+	// Object storage. Built once; says out loud whether it is on, and warns
+	// about the two mistakes that fail silently (a private API address as
+	// the public URL, and customer files in the public bucket).
+	signer := storage.New(storage.Config{
+		AccountID:       cfg.R2.AccountID,
+		AccessKeyID:     cfg.R2.AccessKeyID,
+		SecretAccessKey: cfg.R2.SecretAccessKey,
+		Bucket:          cfg.R2.Bucket,
+		PrivateBucket:   cfg.R2.PrivateBucket,
+		PublicBaseURL:   cfg.R2.PublicBaseURL,
+		Endpoint:        cfg.R2.Endpoint,
+	})
+	if signer.Enabled() {
+		log.Info("image and file uploads enabled", "bucket", cfg.R2.Bucket)
+		for _, w := range signer.Warnings() {
+			log.Warn("storage config", "warning", w)
+		}
+	} else {
+		log.Info("image and file uploads disabled",
+			"reason", "one of R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET is empty",
+			"effect", "uploads answer 503; paste image URLs by hand")
+	}
+	uploadSvc := service.NewUploadService(signer)
+
 	authSvc := service.NewAuthService(adminRepo, cfg.JWTSecret,
 		cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	catalogueSvc := service.NewCatalogueService(productRepo, categoryRepo)
-	orderSvc := service.NewOrderService(orderRepo, productRepo, settingsRepo, cfg.WhatsAppNumber)
-	quoteSvc := service.NewQuoteService(quoteRepo)
+	orderSvc := service.NewOrderService(orderRepo, productRepo, settingsRepo,
+		cfg.WhatsAppNumber, alertSender, cfg.OrderAlert.AdminBaseURL, log)
+	quoteSvc := service.NewQuoteService(quoteRepo, uploadSvc)
 	settingsSvc := service.NewSettingsService(settingsRepo)
 	dashboardSvc := service.NewDashboardService(dashboardRepo, quoteRepo)
 	adminOrderSvc := service.NewAdminOrderService(orderRepo)
@@ -66,6 +111,7 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	catalogue := public.NewCatalogueHandler(catalogueSvc, log)
 	orders := public.NewOrderHandler(orderSvc, log)
 	quotes := public.NewQuoteHandler(quoteSvc, log)
+	uploads := public.NewUploadHandler(uploadSvc, log)
 	shopConfig := public.NewConfigHandler(settingsSvc, log)
 	health := public.NewHealthHandler(func(c *gin.Context) error {
 		return database.Health(c.Request.Context())
@@ -77,6 +123,7 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	adminCategories := admin.NewCategoryHandler(adminCategorySvc, log)
 	adminOrders := admin.NewOrderHandler(adminOrderSvc, log)
 	adminQuotes := admin.NewQuoteHandler(quoteSvc, log)
+	adminUploads := admin.NewUploadHandler(uploadSvc, log)
 	adminSettings := admin.NewSettingsHandler(settingsSvc, log)
 
 	r.GET("/health", health.Health)
@@ -96,20 +143,46 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 			read.GET("/shop-config", shopConfig.Get)
 		}
 
-		// Public writes. Each gets its own tighter bucket, keyed by IP.
+		/*
+		 * Public writes, keyed by IP.
+		 *
+		 * The order bucket is deliberately loose. Most of this shop's
+		 * traffic arrives from Instagram, which means Indian mobile
+		 * networks, which means carrier-grade NAT: thousands of Jio or
+		 * Airtel subscribers can share one public address. An earlier
+		 * value of 5 per 10 minutes would have turned the sixth genuine
+		 * customer behind a shared address into a 429 and a lost sale,
+		 * and the shop would never learn why.
+		 *
+		 * A tight limit buys little here anyway. An order costs the
+		 * attacker a valid phone and address, creates no charge, and
+		 * reserves no stock, so flooding gains nothing but junk rows the
+		 * owner can cancel. The limit exists to stop a runaway script,
+		 * not to ration customers, so it is set where a script trips it
+		 * and a neighbourhood does not.
+		 */
 		v1.POST("/orders",
-			middleware.RateLimit(5, 10*time.Minute),
+			middleware.RateLimit(40, 10*time.Minute),
 			orders.Create)
 
 		v1.GET("/orders/:orderNumber",
 			middleware.RateLimit(20, time.Hour),
 			orders.Track)
 
+		// Same NAT reasoning as orders. A quote is cheaper to abuse than an
+		// order because it has no address to type, so this stays tighter --
+		// but 3 an hour for a whole apartment block was not a spam control,
+		// it was a queue.
 		v1.POST("/quotes",
-			middleware.RateLimit(3, time.Hour),
+			middleware.RateLimit(15, time.Hour),
 			quotes.Create)
 
-		// Still to come: POST /uploads/sign.
+		// Customer file uploads. Signing is cheap but each signed upload can
+		// become a 50 MB object, so the limit is per hour and modest. A quote
+		// needs one model and at most four photos: five signs.
+		v1.POST("/uploads/sign",
+			middleware.RateLimit(25, time.Hour),
+			uploads.Sign)
 	}
 
 	adminGroup := r.Group("/api/v1/admin")
@@ -168,6 +241,8 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 			authed.GET("/quotes", adminQuotes.List)
 			authed.GET("/quotes/:id", adminQuotes.Get)
 			authed.PATCH("/quotes/:id", adminQuotes.Update)
+
+			authed.POST("/uploads/sign", adminUploads.Sign)
 
 			authed.GET("/settings", adminSettings.Get)
 			authed.PUT("/settings", adminSettings.Put)
