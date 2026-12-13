@@ -43,12 +43,31 @@ small enough for a free tier.
 
 ## Buckets and keys
 
-One bucket, two prefixes with different access:
+Two buckets. Public access is a per-bucket switch in R2, so the split between
+"anyone can read this" and "only the owner can" is a split between buckets, not
+between prefixes. (`R2_PRIVATE_BUCKET` is optional; without it customer files
+share the public bucket and the API logs a warning at startup.)
 
-| Prefix | Contents | Access |
-| ------ | -------- | ------ |
-| `product/` | Product and category images | Public, served via a custom domain and cached |
-| `quote/` | Customer STL / 3MF / STEP files and reference photos | **Private.** Read only via a 15-minute presigned GET from the admin quote screen |
+| Bucket | Prefix | Contents | Access |
+| ------ | ------ | -------- | ------ |
+| `R2_BUCKET` | `product/` | Product and category images | Public, via `R2_PUBLIC_BASE_URL` |
+| `R2_PRIVATE_BUCKET` | `quote/` | Customer STL / 3MF / STEP files and reference photos | **Private.** Read only via a 15-minute presigned GET from the admin quote screen |
+
+Setup steps are in [R2_SETUP.md](R2_SETUP.md).
+
+## What is built, and where it differs from the first design
+
+- `POST /api/v1/uploads/sign` is public and signs `quote/` keys only.
+- `POST /api/v1/admin/uploads/sign` needs the admin cookie and signs `product/` keys only.
+  (Two routes instead of one with a `purpose` field: the admin route cannot be
+  reached without a login, so there is no purpose a caller can lie about.)
+- The server decides the content type from the extension and returns it. A signed
+  upload pins the type **and the exact size**, so R2 itself rejects anything else.
+- `POST /quotes` accepts only keys the server could have issued
+  (`quote/yyyy/mm/<32 hex>.<ext>`). It does not check the object exists in R2.
+- Customer photos are stored in `reference_image_urls`, the model in `file_url`.
+- `go run ./cmd/r2check` verifies the settings against the real bucket.
+- Not built: the weekly cleanup job under Retention below.
 
 Customer model files are somebody's design. They are never public, never used
 elsewhere, and never served from a guessable URL. The privacy note on the
