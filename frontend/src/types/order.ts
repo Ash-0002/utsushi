@@ -30,6 +30,9 @@ export interface CreatedOrder {
   orderNumber: string;
   subtotalPaise: number;
   shippingPaise: number;
+  /** What a promo code took off the subtotal. 0 when none was used. */
+  discountPaise?: number;
+  promoCode?: string | null;
   totalPaise: number;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
@@ -52,6 +55,8 @@ export interface TrackedOrder {
   paymentStatus: PaymentStatus;
   subtotalPaise: number;
   shippingPaise: number;
+  discountPaise?: number;
+  promoCode?: string | null;
   totalPaise: number;
   dispatchBy?: string | null;
   items: OrderItem[];
@@ -74,4 +79,21 @@ export interface NewOrderRequest {
   items: { productId: string; variantId: string; quantity: number }[];
   note?: string;
   channel: 'whatsapp' | 'web';
+  /** What the customer typed. The server decides whether it applies and for how much. */
+  promoCode?: string;
+}
+
+/** POST /promo/preview — the saving to show before the order is placed. */
+export interface PromoPreview {
+  code: string;
+  discountPaise: number;
+  message: string;
+}
+
+/** One cover on the home page's "From the studio" strip. */
+export interface InstagramPostPublic {
+  id: string;
+  imageUrl: string;
+  linkUrl: string;
+  caption?: string | null;
 }

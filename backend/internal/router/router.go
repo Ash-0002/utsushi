@@ -27,13 +27,16 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 
 	r := gin.New()
 
-	// The platform terminates TLS and forwards; trust only its header.
+	// Gin's own proxy trust stays off: it needs the proxy's address range,
+	// which a host like Render does not publish. The client address behind a
+	// platform proxy comes from TrustedProxyHops below instead.
 	_ = r.SetTrustedProxies(nil)
 	r.RedirectTrailingSlash = true
 
 	// Order matters: an id before anything that logs, recover before anything
 	// that can panic, CORS before the preflight short-circuits.
 	r.Use(
+		middleware.TrustedProxyHops(cfg.TrustedProxyHops),
 		middleware.RequestID(),
 		middleware.Recover(log),
 		middleware.Logger(log),
@@ -99,19 +102,26 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	authSvc := service.NewAuthService(adminRepo, cfg.JWTSecret,
 		cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	catalogueSvc := service.NewCatalogueService(productRepo, categoryRepo)
-	orderSvc := service.NewOrderService(orderRepo, productRepo, settingsRepo,
+	promoRepo := repository.NewPromoRepo(database)
+	instagramRepo := repository.NewInstagramRepo(database)
+	promoSvc := service.NewPromoService(promoRepo)
+	orderSvc := service.NewOrderService(orderRepo, productRepo, settingsRepo, promoSvc,
 		cfg.WhatsAppNumber, alertSender, cfg.OrderAlert.AdminBaseURL, log)
-	quoteSvc := service.NewQuoteService(quoteRepo, uploadSvc)
+	quoteSvc := service.NewQuoteService(quoteRepo, uploadSvc, alertSender, cfg.OrderAlert.AdminBaseURL, log)
 	settingsSvc := service.NewSettingsService(settingsRepo)
 	dashboardSvc := service.NewDashboardService(dashboardRepo, quoteRepo)
 	adminOrderSvc := service.NewAdminOrderService(orderRepo)
 	adminProductSvc := service.NewAdminProductService(productRepo, categoryRepo)
 	adminCategorySvc := service.NewAdminCategoryService(categoryRepo, productRepo)
+	adminPromoSvc := service.NewAdminPromoService(promoRepo)
+	instagramSvc := service.NewInstagramService(instagramRepo)
 
 	catalogue := public.NewCatalogueHandler(catalogueSvc, log)
 	orders := public.NewOrderHandler(orderSvc, log)
 	quotes := public.NewQuoteHandler(quoteSvc, log)
 	uploads := public.NewUploadHandler(uploadSvc, log)
+	promos := public.NewPromoHandler(promoSvc, log)
+	instagram := public.NewInstagramHandler(instagramSvc, log)
 	shopConfig := public.NewConfigHandler(settingsSvc, log)
 	health := public.NewHealthHandler(func(c *gin.Context) error {
 		return database.Health(c.Request.Context())
@@ -125,8 +135,11 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	adminQuotes := admin.NewQuoteHandler(quoteSvc, log)
 	adminUploads := admin.NewUploadHandler(uploadSvc, log)
 	adminSettings := admin.NewSettingsHandler(settingsSvc, log)
+	adminPromos := admin.NewPromoHandler(adminPromoSvc, log)
+	adminInstagram := admin.NewInstagramHandler(instagramSvc, log)
 
 	r.GET("/health", health.Health)
+	r.GET("/livez", health.Live)
 
 	v1 := r.Group("/api/v1")
 	{
@@ -141,6 +154,9 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 
 			// Only the settings the storefront needs, as an explicit struct.
 			read.GET("/shop-config", shopConfig.Get)
+
+			// The "From the studio" strip, managed in the admin panel.
+			read.GET("/instagram", instagram.List)
 		}
 
 		/*
@@ -164,6 +180,14 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 		v1.POST("/orders",
 			middleware.RateLimit(40, 10*time.Minute),
 			orders.Create)
+
+		// "Is this code good?" is a code-guessing oracle, so it is much
+		// tighter than the order bucket. A genuine customer tries a code
+		// once or twice; 15 per 10 minutes covers a household behind one
+		// address and still makes guessing a six-letter code hopeless.
+		v1.POST("/promo/preview",
+			middleware.RateLimit(15, 10*time.Minute),
+			promos.Preview)
 
 		v1.GET("/orders/:orderNumber",
 			middleware.RateLimit(20, time.Hour),
@@ -243,6 +267,16 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 			authed.PATCH("/quotes/:id", adminQuotes.Update)
 
 			authed.POST("/uploads/sign", adminUploads.Sign)
+
+			authed.GET("/promos", adminPromos.List)
+			authed.POST("/promos", adminPromos.Create)
+			authed.PATCH("/promos/:id", adminPromos.Update)
+			authed.DELETE("/promos/:id", adminPromos.Delete)
+
+			authed.GET("/instagram", adminInstagram.List)
+			authed.POST("/instagram", adminInstagram.Create)
+			authed.PATCH("/instagram/:id", adminInstagram.Update)
+			authed.DELETE("/instagram/:id", adminInstagram.Delete)
 
 			authed.GET("/settings", adminSettings.Get)
 			authed.PUT("/settings", adminSettings.Put)

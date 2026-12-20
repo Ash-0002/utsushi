@@ -24,6 +24,7 @@ type signRequest struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"contentType"`
 	SizeBytes   int64  `json:"sizeBytes"`
+	Purpose     string `json:"purpose"`
 }
 
 func (h *UploadHandler) Sign(c *gin.Context) {
@@ -34,6 +35,7 @@ func (h *UploadHandler) Sign(c *gin.Context) {
 	}
 	out, err := h.svc.SignProductImage(service.SignRequest{
 		Filename: req.Filename, ContentType: req.ContentType, SizeBytes: req.SizeBytes,
+		Purpose: req.Purpose,
 	})
 	if err != nil {
 		h.fail(c, "sign product image", err)

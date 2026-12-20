@@ -144,6 +144,14 @@ export default function OrderPlacedPage(
                   <span>Subtotal</span>
                   <span className="font-mono text-bone">{formatPaise(order.subtotalPaise)}</span>
                 </div>
+                {order.discountPaise ? (
+                  <div className="flex justify-between text-muted">
+                    <span>Discount{order.promoCode ? ` (${order.promoCode})` : ''}</span>
+                    <span className="font-mono text-bone">
+                      &minus;{formatPaise(order.discountPaise)}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between text-muted">
                   <span>Shipping</span>
                   <span className="font-mono text-bone">

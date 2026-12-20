@@ -20,11 +20,30 @@ function mediaPatterns() {
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // A self-contained server (server.js plus only the files it needs) is what
+  // the container image runs; it keeps the image and its memory use small.
+  output: 'standalone',
   images: {
     remotePatterns: mediaPatterns(),
   },
   eslint: {
     dirs: ['src'],
+  },
+  async headers() {
+    // Pages reach the browser through the Go server, which adds nothing, so
+    // the basics are set here. No Content-Security-Policy yet: Next.js needs
+    // nonces for its inline scripts and that is its own piece of work.
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        ],
+      },
+    ];
   },
 };
 

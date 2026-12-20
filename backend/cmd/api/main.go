@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Ash-0002/utsushi/backend/internal/config"
 	"github.com/Ash-0002/utsushi/backend/internal/db"
+	"github.com/Ash-0002/utsushi/backend/internal/frontdoor"
 	"github.com/Ash-0002/utsushi/backend/internal/router"
 )
 
@@ -43,9 +45,22 @@ func run() error {
 	defer database.Close()
 	log.Info("database connected")
 
+	var handler http.Handler = router.New(cfg, database, log)
+	if cfg.FrontendUpstream != "" {
+		upstream, err := url.Parse(cfg.FrontendUpstream)
+		if err != nil {
+			return fmt.Errorf("FRONTEND_UPSTREAM: %w", err)
+		}
+		handler = frontdoor.Wrap(handler, upstream, log)
+		log.Info("serving the storefront through this process", "upstream", cfg.FrontendUpstream)
+	}
+	if cfg.TrustedProxyHops > 0 {
+		log.Info("trusting forwarded client addresses", "proxy_hops", cfg.TrustedProxyHops)
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           router.New(cfg, database, log),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

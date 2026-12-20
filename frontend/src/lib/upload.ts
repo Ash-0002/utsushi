@@ -24,6 +24,8 @@ export interface SignInput {
   filename: string;
   contentType: string;
   sizeBytes: number;
+  /** Admin only. "social" files an Instagram cover under its own prefix. */
+  purpose?: 'social';
 }
 
 export type PutResult = { ok: true } | { ok: false; message: string };

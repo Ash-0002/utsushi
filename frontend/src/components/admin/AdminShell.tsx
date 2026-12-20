@@ -36,6 +36,8 @@ const NAV: readonly Omit<NavItem, 'badge'>[] = [
   { href: '/admin/orders', label: 'Orders', glyph: 'OR' },
   { href: '/admin/products', label: 'Products', glyph: 'PR' },
   { href: '/admin/categories', label: 'Categories', glyph: 'CT' },
+  { href: '/admin/promos', label: 'Promo codes', glyph: 'PC' },
+  { href: '/admin/instagram', label: 'Instagram', glyph: 'IG' },
   { href: '/admin/quotes', label: 'Quotes', glyph: 'QT' },
   { href: '/admin/settings', label: 'Settings', glyph: 'ST' },
 ];

@@ -189,12 +189,16 @@ func promptForNewPassword() (string, error) {
 // When stdin is not a terminal — a pipe in a container, say — echo cannot be
 // turned off, so the line is read plainly and the operator is told. Refusing
 // outright would mean no way to bootstrap an account on a host without a tty.
+// stdinReader is shared on purpose: a bufio.Reader reads ahead, so a fresh one
+// per call would swallow the second line of a two-line pipe.
+var stdinReader = bufio.NewReader(os.Stdin)
+
 func readPassword(prompt string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		fmt.Fprintln(os.Stderr,
 			"warning: stdin is not a terminal, so the password cannot be hidden")
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		line, err := stdinReader.ReadString('\n')
 		if err != nil && line == "" {
 			return "", fmt.Errorf("read password: %w", err)
 		}

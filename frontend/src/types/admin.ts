@@ -74,6 +74,8 @@ export interface AdminOrderListItem {
   itemCount?: number;
   subtotalPaise?: number;
   shippingPaise?: number;
+  discountPaise?: number;
+  promoCode?: string | null;
   totalPaise: number;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
@@ -268,3 +270,66 @@ export interface QuoteWrite {
 
 /* Re-exported so admin screens have one import for their shapes. */
 export type { Media, OrderEvent, OrderItem, PageMeta, Variant };
+
+/* -------------------------------------------------------------- instagram */
+
+/** GET /admin/instagram — every post, including hidden ones. */
+export interface AdminInstagramPost {
+  id: string;
+  imageUrl: string;
+  linkUrl: string;
+  caption?: string | null;
+  position: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InstagramWrite {
+  imageUrl: string;
+  linkUrl: string;
+  caption: string;
+  /** Left out on create, the server puts the post last. */
+  position?: number;
+  isActive: boolean;
+}
+
+/* ------------------------------------------------------------------ promos */
+
+export type PromoKind = 'percent' | 'flat';
+
+/** GET /admin/promos. `value` is a whole percent, or paise for a flat code. */
+export interface AdminPromo {
+  id: string;
+  code: string;
+  description?: string | null;
+  kind: PromoKind;
+  value: number;
+  maxDiscountPaise?: number | null;
+  minSubtotalPaise: number;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  maxUses?: number | null;
+  usedCount: number;
+  onePerPhone: boolean;
+  isActive: boolean;
+  createdAt: string;
+}
+
+/**
+ * A create or patch. On PATCH, an absent key is left alone and an explicit
+ * `null` clears an optional limit.
+ */
+export interface PromoWrite {
+  code?: string;
+  description?: string;
+  kind?: PromoKind;
+  value?: number;
+  maxDiscountPaise?: number | null;
+  minSubtotalPaise?: number;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  maxUses?: number | null;
+  onePerPhone?: boolean;
+  isActive?: boolean;
+}

@@ -1,0 +1,73 @@
+# Render Blueprint: New -> Blueprint -> pick this repository.
+# Walkthrough, limits and what every value is: docs/DEPLOY.md
+#
+# Values marked `sync: false` are asked for in Render's dashboard when the
+# Blueprint is created. They are never stored in this file, so nothing secret
+# lands in a public repository.
+
+services:
+  - type: web
+    name: utsushi
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Answers without touching the database, so Render's repeated health
+    # checks never wake a sleeping Neon database and spend its free hours.
+    healthCheckPath: /livez
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: RUN_MIGRATIONS
+        value: "true"
+
+      # Generated once by Render and kept private to it.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_REVALIDATE_SECRET
+        generateValue: true
+
+      # Neon: the DIRECT connection string (host without "-pooler").
+      - key: DATABASE_URL
+        sync: false
+
+      - key: WHATSAPP_NUMBER
+        sync: false
+      - key: NEXT_PUBLIC_WHATSAPP
+        sync: false
+
+      # Cloudflare R2. NEXT_PUBLIC_MEDIA_BASE_URL is the same value as
+      # R2_PUBLIC_BASE_URL.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_PRIVATE_BUCKET
+        sync: false
+      - key: R2_PUBLIC_BASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_MEDIA_BASE_URL
+        sync: false
+
+      # Owner alerts by email (orders and quote requests).
+      - key: RESEND_API_KEY
+        sync: false
+      - key: ORDER_ALERT_TO
+        sync: false
+      - key: ORDER_ALERT_FROM
+        value: "Utsushi <onboarding@resend.dev>"
+
+      # Known only once Render has given the service its address. Set after
+      # the first deploy; see DEPLOY.md step 4.
+      - key: NEXT_PUBLIC_SITE_URL
+        sync: false
+      - key: ADMIN_BASE_URL
+        sync: false

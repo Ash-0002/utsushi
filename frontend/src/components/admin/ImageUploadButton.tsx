@@ -18,9 +18,13 @@ export interface UploadedImage {
 export function ImageUploadButton({
   onUploaded,
   label = 'Upload photo',
+  purpose,
+  remindToSave = 'Remember to save the product.',
 }: {
   onUploaded: (image: UploadedImage) => void;
   label?: string;
+  purpose?: 'social';
+  remindToSave?: string;
 }) {
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -41,6 +45,7 @@ export function ImageUploadButton({
         filename: prepared.filename,
         contentType: prepared.blob.type || file.type,
         sizeBytes: prepared.blob.size,
+        ...(purpose ? { purpose } : {}),
       });
       if (!signed.ok) {
         const detail = signed.error.fields ? Object.values(signed.error.fields)[0] : null;
@@ -60,7 +65,7 @@ export function ImageUploadButton({
 
       onUploaded({ url: signed.data.publicUrl, width: prepared.width, height: prepared.height });
       const kb = Math.max(1, Math.round(prepared.blob.size / 1024));
-      setMessage({ tone: 'ok', text: `Uploaded (${kb} KB). Remember to save the product.` });
+      setMessage({ tone: 'ok', text: `Uploaded (${kb} KB). ${remindToSave}` });
     } finally {
       setBusy(false);
       if (input.current) input.current.value = '';

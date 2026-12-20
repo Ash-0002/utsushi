@@ -336,5 +336,5 @@ func TestOrderAlertDisabledSendsNothing(t *testing.T) {
 // newAlertOnlyService builds an order service with no repositories. Every
 // test in this file exercises the alert path, which touches no database.
 func newAlertOnlyService(sender notify.Sender, log *slog.Logger) *OrderService {
-	return NewOrderService(nil, nil, nil, "", sender, testAdminBaseURL, log)
+	return NewOrderService(nil, nil, nil, nil, "", sender, testAdminBaseURL, log)
 }

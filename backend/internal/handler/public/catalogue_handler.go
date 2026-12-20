@@ -140,6 +140,15 @@ func NewHealthHandler(ping func(c *gin.Context) error) *HealthHandler {
 	return &HealthHandler{ping: ping}
 }
 
+// Live answers "is the process up" and nothing else. It never touches the
+// database, on purpose: the uptime pinger calls it every few minutes, and a
+// call that reached Postgres would keep a scale-to-zero database awake all
+// month and use up its free compute hours. /health is the deep check.
+func (h *HealthHandler) Live(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	response.OK(c, gin.H{"status": "ok"})
+}
+
 func (h *HealthHandler) Health(c *gin.Context) {
 	if err := h.ping(c); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{

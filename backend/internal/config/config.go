@@ -42,6 +42,20 @@ type Config struct {
 
 	RevalidateURL    string
 	RevalidateSecret string
+
+	// TrustedProxyHops is how many proxies sit between the internet and this
+	// process, each appending the address it saw to X-Forwarded-For. 0 (the
+	// default, and right for local development) means the TCP peer is the
+	// client. On Render it is 1. See docs/DEPLOY.md before changing it: too
+	// small lumps every visitor into one rate-limit bucket, too large lets a
+	// client choose its own address.
+	TrustedProxyHops int
+
+	// FrontendUpstream, when set, makes this process the public front door:
+	// anything that is not an API path is passed to the Next.js server at
+	// this address. It exists so the site and the API share one origin, which
+	// is what lets the admin login cookie work with no custom domain.
+	FrontendUpstream string
 }
 
 type R2Config struct {
@@ -215,6 +229,18 @@ func Load() (*Config, error) {
 		if o == "*" {
 			problems = append(problems, `CORS_ORIGINS must not contain "*": credentials are sent with admin requests`)
 		}
+	}
+
+	hops, err := strconv.Atoi(envOr("TRUSTED_PROXY_HOPS", "0"))
+	if err != nil || hops < 0 || hops > 3 {
+		problems = append(problems, "TRUSTED_PROXY_HOPS must be a whole number from 0 to 3")
+	}
+	cfg.TrustedProxyHops = hops
+
+	cfg.FrontendUpstream = strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_UPSTREAM")), "/")
+	if cfg.FrontendUpstream != "" && !isAbsoluteHTTPURL(cfg.FrontendUpstream) {
+		problems = append(problems,
+			`FRONTEND_UPSTREAM must be an absolute http(s) URL, such as "http://127.0.0.1:3000"`)
 	}
 
 	if cfg.IsProduction() && cfg.WhatsAppNumber == "" {

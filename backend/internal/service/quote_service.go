@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/Ash-0002/utsushi/backend/internal/models"
+	"github.com/Ash-0002/utsushi/backend/internal/notify"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
 	"github.com/Ash-0002/utsushi/backend/internal/storage"
 	"github.com/Ash-0002/utsushi/backend/internal/validator"
@@ -40,10 +42,17 @@ type QuoteService struct {
 	// files signs reads of customer uploads for the admin screen. May be nil
 	// or disabled: quotes still work, the file link is just absent.
 	files *UploadService
+	// alerts emails the owner when a quote arrives. Nil, or configured
+	// without an API key, means no email and nothing else changes.
+	alerts notify.Sender
+	// adminBaseURL is where the alert's "quote it" link points.
+	adminBaseURL string
+	log          *slog.Logger
 }
 
-func NewQuoteService(q *repository.QuoteRepo, files *UploadService) *QuoteService {
-	return &QuoteService{quotes: q, files: files}
+func NewQuoteService(q *repository.QuoteRepo, files *UploadService,
+	alerts notify.Sender, adminBaseURL string, log *slog.Logger) *QuoteService {
+	return &QuoteService{quotes: q, files: files, alerts: alerts, adminBaseURL: adminBaseURL, log: log}
 }
 
 // Create validates and stores a custom-print request.
@@ -156,6 +165,9 @@ func (s *QuoteService) Create(ctx context.Context, in models.NewQuote) (*models.
 	if err := s.quotes.Create(ctx, q); err != nil {
 		return nil, fmt.Errorf("create quote: %w", err)
 	}
+
+	// The row is committed. The email is best effort and cannot fail the call.
+	s.notifyQuoteReceived(ctx, q)
 	return q, nil
 }
 

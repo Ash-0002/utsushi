@@ -5,6 +5,7 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -96,6 +97,15 @@ func CORS(origins []string, log *slog.Logger) gin.HandlerFunc {
 	var seen sync.Map
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
+		// When the site and the API share one address, the browser still
+		// sends an Origin on a POST. It is this server's own address, which
+		// the browser never blocks, so it needs no header and deserves no
+		// warning. Host is what the browser asked for; a page on another
+		// site cannot make it match.
+		if origin != "" && sameHost(origin, c.Request.Host) {
+			c.Next()
+			return
+		}
 		if origin != "" && !slices.Contains(origins, origin) {
 			if _, dup := seen.LoadOrStore(origin, true); !dup {
 				log.Warn("CORS: origin not allowed, browser will block the response",
@@ -121,6 +131,12 @@ func CORS(origins []string, log *slog.Logger) gin.HandlerFunc {
 	}
 }
 
+// sameHost reports whether an Origin names the host the request was sent to.
+func sameHost(origin, host string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, host)
+}
+
 // SecurityHeaders are set on every response. The CSP is deliberately strict:
 // this API serves JSON, never HTML.
 func SecurityHeaders(isProd bool) gin.HandlerFunc {
@@ -136,9 +152,14 @@ func SecurityHeaders(isProd bool) gin.HandlerFunc {
 	}
 }
 
-// ClientIP prefers Gin's resolution, which honours the trusted proxy list set
-// in the router.
+// ClientIP is the address rate limits and the login log key on. It prefers the
+// address TrustedProxyHops worked out, then Gin's own resolution.
 func ClientIP(c *gin.Context) string {
+	if v, ok := c.Get(clientIPKey); ok {
+		if ip, ok := v.(string); ok && ip != "" {
+			return ip
+		}
+	}
 	ip := c.ClientIP()
 	if ip == "" {
 		ip = strings.Split(c.Request.RemoteAddr, ":")[0]

@@ -51,6 +51,8 @@ type SignRequest struct {
 	Filename    string
 	ContentType string
 	SizeBytes   int64
+	// Purpose is optional and admin-only: "social" for Instagram covers.
+	Purpose string
 }
 
 // SignedUpload is what the browser needs to do the PUT, and what to save.
@@ -86,7 +88,14 @@ func (s *UploadService) SignProductImage(r SignRequest) (*SignedUpload, error) {
 	if !s.signer.HasPublicURL() {
 		return nil, fmt.Errorf("%w: R2_PUBLIC_BASE_URL is not set", ErrUnavailable)
 	}
-	return s.sign("product", ext, contentType, r.SizeBytes, false)
+	// Instagram cover images go under their own prefix so the bucket stays
+	// tidy. Any other purpose is ignored and treated as a product image:
+	// the caller cannot choose a prefix that was not listed here.
+	prefix := "product"
+	if r.Purpose == "social" {
+		prefix = "social"
+	}
+	return s.sign(prefix, ext, contentType, r.SizeBytes, false)
 }
 
 // SignQuoteFile is public. The route rate-limits it.

@@ -1,0 +1,16 @@
+# Secrets must never enter an image or its build context.
+**/.env
+**/.env.*
+!**/.env.example
+
+.git
+.github
+**/node_modules
+frontend/.next
+frontend/tsconfig.tsbuildinfo
+backend/bin
+**/*.tar.gz
+**/*.log
+**/.DS_Store
+docs
+*.md

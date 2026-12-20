@@ -2,13 +2,13 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createOrder, getProductsByIds } from '@/lib/api-client';
+import { createOrder, getProductsByIds, previewPromo } from '@/lib/api-client';
 import { EMPTY_CART, readCart, subscribeCart, writeCart } from '@/lib/cart';
 import { formatPaise, linePaise, sumPaise, unitPaise } from '@/lib/money';
 import { validateCheckout, type CheckoutFields, type FieldErrors } from '@/lib/validation';
 import { EmptyState } from '@/components/storefront';
 import { Button, Input, Skeleton } from '@/components/ui';
-import type { ApiErrorBody, Cart, Product, Variant } from '@/types';
+import type { ApiErrorBody, Cart, Product, PromoPreview, Variant } from '@/types';
 
 const EMPTY_FIELDS: CheckoutFields = {
   name: '', phone: '', email: '', addressLine1: '', addressLine2: '',
@@ -33,6 +33,14 @@ export default function CheckoutPage() {
   const [formError, setFormError] = useState<ApiErrorBody | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [ready, setReady] = useState(false);
+
+  // A promo code is checked with the server before it is shown as applied,
+  // and checked again, from scratch, when the order is placed. What is held
+  // here is only what to display.
+  const [promoInput, setPromoInput] = useState('');
+  const [promo, setPromo] = useState<PromoPreview | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
 
   /*
    * One key per cart, held for the life of the page. Retrying after a network
@@ -105,6 +113,35 @@ export default function CheckoutPage() {
     [lines],
   );
 
+  // A saving worked out for one basket does not carry over to another.
+  useEffect(() => {
+    setPromo(null);
+  }, [subtotal]);
+
+  const applyPromo = useCallback(async () => {
+    const code = promoInput.trim();
+    if (!code) {
+      setPromoError('Type a code first.');
+      return;
+    }
+    setPromoBusy(true);
+    setPromoError(null);
+    const phone = fields.phone.replace(/\D/g, '');
+    const result = await previewPromo({
+      code,
+      subtotalPaise: subtotal,
+      ...(phone.length >= 10 ? { phone: fields.phone.trim() } : {}),
+    });
+    setPromoBusy(false);
+    if (result.ok) {
+      setPromo(result.data);
+      setPromoInput(result.data.code);
+      return;
+    }
+    setPromo(null);
+    setPromoError(result.error.fields?.promoCode ?? result.error.message);
+  }, [fields.phone, promoInput, subtotal]);
+
   const set = useCallback(
     (key: keyof CheckoutFields) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const value = e.target.value;
@@ -122,6 +159,13 @@ export default function CheckoutPage() {
       const found = validateCheckout(fields);
       if (lines.length === 0) found.items = 'Your cart is empty.';
       setErrors(found);
+      // A code typed but never applied would be dropped without a word, and the
+      // customer would find out on the payment page. Say so here instead.
+      if (promoInput.trim() && !promo) {
+        setPromoError('Press Apply to use this code, or clear the box.');
+        document.getElementById('co-promo')?.focus();
+        return;
+      }
       if (Object.keys(found).length > 0) {
         const first = Object.keys(found)[0];
         if (first && first !== 'items') {
@@ -150,6 +194,7 @@ export default function CheckoutPage() {
           })),
           note: fields.note.trim() || undefined,
           channel: 'whatsapp',
+          ...(promo ? { promoCode: promo.code } : {}),
         },
         idempotencyKey,
       );
@@ -161,7 +206,11 @@ export default function CheckoutPage() {
           // the top rather than attaching them to an input that does not exist.
           const mapped: FieldErrors = {};
           for (const [k, v] of Object.entries(result.error.fields)) {
-            if (k in EMPTY_FIELDS) mapped[k as keyof CheckoutFields] = v;
+            if (k === 'promoCode') {
+              // The code stopped being usable between Apply and Place order.
+              setPromo(null);
+              setPromoError(v);
+            } else if (k in EMPTY_FIELDS) mapped[k as keyof CheckoutFields] = v;
             else mapped.items = v;
           }
           setErrors(mapped);
@@ -195,7 +244,7 @@ export default function CheckoutPage() {
       writeCart(EMPTY_CART);
       router.push(`/order/${result.data.orderNumber}`);
     },
-    [cart.lines, fields, idempotencyKey, lines.length, router],
+    [cart.lines, fields, idempotencyKey, lines.length, promo, promoInput, router],
   );
 
   if (!ready || products === null) {
@@ -304,11 +353,61 @@ export default function CheckoutPage() {
                 <span className="text-muted">Subtotal</span>
                 <span className="font-mono text-bone">{formatPaise(subtotal)}</span>
               </div>
+              {promo ? (
+                <div className="flex items-baseline justify-between">
+                  <span className="text-muted">Discount ({promo.code})</span>
+                  <span className="font-mono text-bone">&minus;{formatPaise(promo.discountPaise)}</span>
+                </div>
+              ) : null}
               <div className="flex items-baseline justify-between">
                 <span className="text-muted">Shipping</span>
                 <span className="text-xs text-dim">confirmed on WhatsApp</span>
               </div>
             </div>
+          </section>
+
+          <section className="rounded-lg border border-line bg-panel px-5 py-4">
+            <label htmlFor="co-promo" className="font-mono text-2xs font-bold uppercase text-muted">
+              Promo code (optional)
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="co-promo"
+                value={promoInput}
+                onChange={(e) => {
+                  setPromoInput(e.target.value.toUpperCase());
+                  setPromoError(null);
+                  if (promo) setPromo(null);
+                }}
+                onKeyDown={(e) => {
+                  // Enter here means "apply", not "place the order".
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void applyPromo();
+                  }
+                }}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-describedby="co-promo-msg"
+                className="min-h-tap w-full min-w-0 rounded border border-line-2 bg-panel px-3 py-2 font-mono text-sm uppercase text-bone outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={promoBusy || promoInput.trim() === ''}
+                onClick={() => void applyPromo()}
+              >
+                {promoBusy ? 'Checking…' : 'Apply'}
+              </Button>
+            </div>
+            <p
+              id="co-promo-msg"
+              role={promoError ? 'alert' : 'status'}
+              className={`mt-2 text-xs ${promoError ? 'text-second' : 'text-dim'}`}
+            >
+              {promoError ?? promo?.message ?? ''}
+            </p>
           </section>
 
           <p className="rounded border border-line border-l-2 border-l-accent bg-panel px-4 py-3 text-xs leading-relaxed text-muted">

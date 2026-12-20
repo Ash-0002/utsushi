@@ -218,17 +218,22 @@ real orders.
 
 ```mermaid
 flowchart LR
-    GH["GitHub<br/>main"] -->|push| V["Vercel<br/>frontend"]
-    GH -->|push| FLY["Fly.io / Render<br/>backend container"]
-    FLY --> NEON[("Neon Postgres")]
-    FLY --> R2[("Cloudflare R2")]
-    V -->|"NEXT_PUBLIC_API_URL"| FLY
+    GH["GitHub<br/>main"] -->|push| RND
+    subgraph RND["Render (free): one container, one public address"]
+      GO["Go API<br/>public front door"] -->|"everything that is not /api/v1"| NX["Next.js<br/>loopback only"]
+    end
+    RND --> NEON[("Neon Postgres")]
+    RND --> R2[("Cloudflare R2")]
+    RND --> RS["Resend<br/>owner alerts"]
 ```
 
-Frontend and backend deploy independently from the same repository. Migrations
-run as a release step on the backend before the new container takes traffic.
-
----
+One image runs both servers. The Go server owns the public port and the
+storefront sits behind it, so the browser sees a single address. That is a
+requirement, not a convenience: the admin cookie is `SameSite=Lax`, which a
+browser will not send between two different free-tier domains. Pages are
+rendered against the API on the loopback interface, and migrations run at
+container start. `docs/DEPLOY.md` has the steps, the limits of each free tier,
+and what to upgrade first.
 
 ## 9. Non-functional targets
 

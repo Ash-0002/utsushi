@@ -94,18 +94,22 @@ func (f ProductFilter) Offset() int { return (f.Page - 1) * f.Limit }
 
 // Order mirrors the orders table. There is no user id: checkout is guest-only.
 type Order struct {
-	ID            string       `json:"id"`
-	OrderNumber   string       `json:"orderNumber"`
-	CustomerName  string       `json:"customerName"`
-	Phone         string       `json:"phone"`
-	Email         *string      `json:"email,omitempty"`
-	AddressLine1  string       `json:"addressLine1"`
-	AddressLine2  *string      `json:"addressLine2,omitempty"`
-	City          string       `json:"city"`
-	State         string       `json:"state"`
-	Pincode       string       `json:"pincode"`
-	SubtotalPaise int          `json:"subtotalPaise"`
-	ShippingPaise int          `json:"shippingPaise"`
+	ID            string  `json:"id"`
+	OrderNumber   string  `json:"orderNumber"`
+	CustomerName  string  `json:"customerName"`
+	Phone         string  `json:"phone"`
+	Email         *string `json:"email,omitempty"`
+	AddressLine1  string  `json:"addressLine1"`
+	AddressLine2  *string `json:"addressLine2,omitempty"`
+	City          string  `json:"city"`
+	State         string  `json:"state"`
+	Pincode       string  `json:"pincode"`
+	SubtotalPaise int     `json:"subtotalPaise"`
+	ShippingPaise int     `json:"shippingPaise"`
+	// DiscountPaise is what a promo code took off the subtotal. Total is
+	// subtotal - discount + shipping, and the database enforces it.
+	DiscountPaise int          `json:"discountPaise"`
+	PromoCode     *string      `json:"promoCode,omitempty"`
 	TotalPaise    int          `json:"totalPaise"`
 	Status        string       `json:"status"`
 	PaymentStatus string       `json:"paymentStatus"`
@@ -117,6 +121,10 @@ type Order struct {
 	Events        []OrderEvent `json:"events,omitempty"`
 	CreatedAt     time.Time    `json:"createdAt"`
 	UpdatedAt     time.Time    `json:"updatedAt"`
+
+	// Promo is set by the service for the moment of creation only, so the
+	// repository can redeem the code in the same transaction as the order.
+	Promo *PromoApplied `json:"-"`
 }
 
 // OrderItem keeps snapshots of name, colour and price. A price change next
@@ -162,4 +170,6 @@ type NewOrder struct {
 	Channel        string
 	Lines          []NewOrderLine
 	IdempotencyKey string
+	// PromoCode is whatever the customer typed; the service normalises it.
+	PromoCode string
 }

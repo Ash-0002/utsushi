@@ -29,6 +29,9 @@ type OrderService struct {
 	orders   *repository.OrderRepo
 	products *repository.ProductRepo
 	settings *repository.SettingsRepo
+	// promos checks promo codes. Nil means the shop takes no codes, which is
+	// how the alert-only tests build the service.
+	promos *PromoService
 	// whatsAppFallback is used when the settings row is empty.
 	whatsAppFallback string
 	// alerts emails the owner when an order is placed. Nil, or configured
@@ -40,12 +43,13 @@ type OrderService struct {
 }
 
 func NewOrderService(o *repository.OrderRepo, p *repository.ProductRepo,
-	s *repository.SettingsRepo, whatsApp string,
+	s *repository.SettingsRepo, promos *PromoService, whatsApp string,
 	alerts notify.Sender, adminBaseURL string, log *slog.Logger) *OrderService {
 	return &OrderService{
 		orders:           o,
 		products:         p,
 		settings:         s,
+		promos:           promos,
 		whatsAppFallback: whatsApp,
 		alerts:           alerts,
 		adminBaseURL:     adminBaseURL,
@@ -184,17 +188,37 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 		return nil, NewFieldError(fields)
 	}
 
+	// The promo is judged against the subtotal this function just computed
+	// from catalogue prices. Nothing the browser says about money is read.
+	discount := 0
+	if code := NormalisePromoCode(in.PromoCode); code != "" {
+		if s.promos == nil {
+			return nil, NewFieldError(map[string]string{"promoCode": "That code isn't valid."})
+		}
+		outcome, err := s.promos.Evaluate(ctx, code, subtotal, in.Phone, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		discount = outcome.Applied.DiscountPaise
+		order.Promo = &outcome.Applied
+		order.PromoCode = &outcome.Applied.Code
+	}
+
 	flat := repository.IntSetting(settings, "flat_shipping_paise", fallbackShipping)
 	freeOver := repository.IntSetting(settings, "free_shipping_threshold_paise", fallbackFreeOver)
 
+	// Free shipping is earned by what the customer actually pays for the
+	// goods, so it is judged after the discount. A code cannot be stacked on
+	// top of free shipping that the discounted basket no longer qualifies for.
 	shipping := flat
-	if freeOver > 0 && subtotal >= freeOver {
+	if freeOver > 0 && subtotal-discount >= freeOver {
 		shipping = 0
 	}
 
 	order.SubtotalPaise = subtotal
+	order.DiscountPaise = discount
 	order.ShippingPaise = shipping
-	order.TotalPaise = subtotal + shipping
+	order.TotalPaise = subtotal - discount + shipping
 
 	if longestLead == 0 {
 		longestLead = repository.IntSetting(settings, "dispatch_days_max", fallbackDispatch)
@@ -233,6 +257,15 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 			if lookupErr == nil && existing != nil {
 				return s.decorate(ctx, existing)
 			}
+		}
+		// The code was valid a moment ago and is not any more: someone else
+		// took the last use, or this number used it in a parallel request.
+		// Nothing was written, so the customer can simply carry on.
+		if errors.Is(err, repository.ErrPromoExhausted) {
+			return nil, NewFieldError(map[string]string{"promoCode": "That code was just fully claimed."})
+		}
+		if errors.Is(err, repository.ErrPromoPhoneUsed) {
+			return nil, NewFieldError(map[string]string{"promoCode": "This phone number has already used that code."})
 		}
 		return nil, fmt.Errorf("create order: %w", err)
 	}
@@ -311,8 +344,8 @@ func buildWhatsAppURL(shopNumber string, o *models.Order) string {
 		fmt.Fprintf(&b, "%d x %s%s - %s\n",
 			it.Quantity, it.ProductNameSnapshot, colour, rupees(it.LineTotalPaise))
 	}
-	fmt.Fprintf(&b, "\nSubtotal: %s\nShipping: %s\nTotal: %s\n\n",
-		rupees(o.SubtotalPaise), rupees(o.ShippingPaise), rupees(o.TotalPaise))
+	fmt.Fprintf(&b, "\nSubtotal: %s\n%sShipping: %s\nTotal: %s\n\n",
+		rupees(o.SubtotalPaise), discountLine(o), rupees(o.ShippingPaise), rupees(o.TotalPaise))
 	fmt.Fprintf(&b, "%s\n%s, %s %s\nPhone: %s\n",
 		o.AddressLine1, o.City, o.State, o.Pincode, o.Phone)
 
@@ -321,6 +354,19 @@ func buildWhatsAppURL(shopNumber string, o *models.Order) string {
 		digits = "91" + digits
 	}
 	return "https://wa.me/" + digits + "?text=" + url.QueryEscape(b.String())
+}
+
+// discountLine is the "Discount (CODE): -Rs 200" line, or nothing when no
+// code was used. Shared by the WhatsApp text and the owner's alert email.
+func discountLine(o *models.Order) string {
+	if o.DiscountPaise <= 0 {
+		return ""
+	}
+	label := "Discount"
+	if o.PromoCode != nil && *o.PromoCode != "" {
+		label += " (" + *o.PromoCode + ")"
+	}
+	return fmt.Sprintf("%s: -%s\n", label, rupees(o.DiscountPaise))
 }
 
 // rupees formats paise for the WhatsApp message. Integer maths only.

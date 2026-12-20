@@ -116,6 +116,16 @@ var products = []seedProduct{
 	},
 }
 
+type demoPost struct{ image, caption string }
+
+var demoPosts = []demoPost{
+	{"/reels/laptop-stand.webp", "The 23 mm laptop stand in pink, on a cutting mat"},
+	{"/reels/laptop-colours.webp", "The laptop stand in each of its colours"},
+	{"/reels/suzuka.webp", "The Suzuka circuit poster, red sun on cream"},
+	{"/reels/barcelona.webp", "The Barcelona circuit poster in Catalan colours"},
+	{"/reels/arigato.webp", "The arigato thank-you card in washi and vermilion"},
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "seed: %v\n", err)
@@ -193,6 +203,25 @@ func run() error {
 			}
 		}
 		fmt.Printf("products:   %d\n", len(products))
+
+		// Sample Instagram posts, only into an empty strip, so re-running the
+		// seed never puts back a post the owner deleted or reorders their own.
+		// The images are the demo covers shipped under frontend/public/reels.
+		var existing int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM instagram_posts`).Scan(&existing); err != nil {
+			return fmt.Errorf("count instagram posts: %w", err)
+		}
+		if existing == 0 {
+			for i, p := range demoPosts {
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO instagram_posts (image_url, link_url, caption, position)
+					VALUES ($1, 'https://www.instagram.com/ut5ushi/', $2, $3)`,
+					p.image, p.caption, i); err != nil {
+					return fmt.Errorf("instagram post %s: %w", p.image, err)
+				}
+			}
+			fmt.Printf("instagram:  %d\n", len(demoPosts))
+		}
 		fmt.Println("seeded. replace this sample data through the admin panel.")
 		return nil
 	})

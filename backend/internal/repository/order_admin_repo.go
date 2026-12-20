@@ -26,7 +26,7 @@ const adminOrderColumns = `
 	o.address_line2, o.city, o.state, o.pincode, o.subtotal_paise,
 	o.shipping_paise, o.total_paise, o.status, o.payment_status,
 	o.payment_method, o.channel, o.customer_note, o.dispatch_by,
-	o.created_at, o.updated_at`
+	o.created_at, o.updated_at, o.discount_paise, o.promo_code`
 
 // AdminList is the order queue. Default sort is oldest unfulfilled first,
 // because this screen is a to-do list and not a news feed: the order that has
@@ -151,6 +151,15 @@ func (r *OrderRepo) UpdateStatus(ctx context.Context, id, to string,
 			`UPDATE orders SET status = $2 WHERE id = $1`, id, to); err != nil {
 			return err
 		}
+		// A cancelled order gives its promo use back: an unpaid order that
+		// never ships must not use up a limited code or lock a phone number
+		// out of it. The order keeps promo_code and discount_paise as the
+		// record of what it was priced with.
+		if to == "cancelled" {
+			if err := releasePromoTx(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO order_events (order_id, from_status, to_status, note, created_by)
 			VALUES ($1, $2, $3, $4, $5)`, id, from, to, note, by)
@@ -227,7 +236,7 @@ func scanAdminOrder(rows pgx.Rows) (*models.Order, error) {
 		&o.AddressLine1, &o.AddressLine2, &o.City, &o.State, &o.Pincode,
 		&o.SubtotalPaise, &o.ShippingPaise, &o.TotalPaise, &o.Status,
 		&o.PaymentStatus, &o.PaymentMethod, &o.Channel, &o.CustomerNote,
-		&o.DispatchBy, &o.CreatedAt, &o.UpdatedAt,
+		&o.DispatchBy, &o.CreatedAt, &o.UpdatedAt, &o.DiscountPaise, &o.PromoCode,
 	); err != nil {
 		return nil, err
 	}

@@ -16,6 +16,7 @@ import (
 // prompt to decide whether it should exist at all.
 var wantRoutes = []string{
 	"GET /health",
+	"GET /livez",
 
 	// Public storefront.
 	"GET /api/v1/categories",
@@ -26,6 +27,8 @@ var wantRoutes = []string{
 	"GET /api/v1/orders/:orderNumber",
 	"POST /api/v1/quotes",
 	"POST /api/v1/uploads/sign",
+	"POST /api/v1/promo/preview",
+	"GET /api/v1/instagram",
 
 	// Admin authentication. The first three are deliberately outside
 	// RequireAdmin: login has no token yet, and refresh and logout are
@@ -63,6 +66,16 @@ var wantRoutes = []string{
 	"PATCH /api/v1/admin/quotes/:id",
 
 	"POST /api/v1/admin/uploads/sign",
+
+	"GET /api/v1/admin/promos",
+	"POST /api/v1/admin/promos",
+	"PATCH /api/v1/admin/promos/:id",
+	"DELETE /api/v1/admin/promos/:id",
+
+	"GET /api/v1/admin/instagram",
+	"POST /api/v1/admin/instagram",
+	"PATCH /api/v1/admin/instagram/:id",
+	"DELETE /api/v1/admin/instagram/:id",
 
 	"GET /api/v1/admin/settings",
 	"PUT /api/v1/admin/settings",

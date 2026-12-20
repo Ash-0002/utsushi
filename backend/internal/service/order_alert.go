@@ -128,8 +128,8 @@ func orderAlertBody(o *models.Order, adminBaseURL string) string {
 			it.Quantity, it.ProductNameSnapshot, colour, rupees(it.LineTotalPaise))
 	}
 
-	fmt.Fprintf(&b, "\nSubtotal: %s\nShipping: %s\nTotal: %s\n",
-		rupees(o.SubtotalPaise), rupees(o.ShippingPaise), rupees(o.TotalPaise))
+	fmt.Fprintf(&b, "\nSubtotal: %s\n%sShipping: %s\nTotal: %s\n",
+		rupees(o.SubtotalPaise), discountLine(o), rupees(o.ShippingPaise), rupees(o.TotalPaise))
 
 	fmt.Fprintf(&b, "\nPayment: %s", valueOr(o.PaymentStatus, "unknown"))
 	if o.PaymentMethod != "" {

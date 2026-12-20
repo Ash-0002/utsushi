@@ -74,6 +74,10 @@ func (l *limiter) allow(key string) (bool, time.Duration) {
 func RateLimit(limit int, per time.Duration) gin.HandlerFunc {
 	l := newLimiter(limit, per)
 	return func(c *gin.Context) {
+		if isInternal(c) {
+			c.Next()
+			return
+		}
 		ok, retryAfter := l.allow(ClientIP(c))
 		if !ok {
 			c.Header("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
@@ -94,6 +98,10 @@ func RateLimit(limit int, per time.Duration) gin.HandlerFunc {
 func RateLimitBy(limit int, per time.Duration, key func(*gin.Context) string) gin.HandlerFunc {
 	l := newLimiter(limit, per)
 	return func(c *gin.Context) {
+		if isInternal(c) {
+			c.Next()
+			return
+		}
 		k := key(c)
 		if k == "" {
 			k = ClientIP(c)

@@ -304,6 +304,14 @@ function OrderPanel({ order }: { order: TrackedOrder }) {
             <span className="text-muted">Subtotal</span>
             <span className="font-mono text-bone">{formatPaise(order.subtotalPaise)}</span>
           </div>
+          {order.discountPaise ? (
+            <div className="flex items-baseline justify-between">
+              <span className="text-muted">
+                Discount{order.promoCode ? ` (${order.promoCode})` : ''}
+              </span>
+              <span className="font-mono text-bone">&minus;{formatPaise(order.discountPaise)}</span>
+            </div>
+          ) : null}
           <div className="flex items-baseline justify-between">
             <span className="text-muted">Shipping</span>
             <span className="font-mono text-bone">{formatPaise(order.shippingPaise)}</span>

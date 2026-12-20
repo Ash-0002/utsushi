@@ -28,6 +28,8 @@ export {
 } from './Field';
 export type { PaiseFieldProps, TextareaProps } from './Field';
 export { OrderPaymentControl, OrderStatusControl, OrderTimeline } from './OrderControls';
+export { ImageUploadButton } from './ImageUploadButton';
+export type { UploadedImage } from './ImageUploadButton';
 export { ProductForm } from './ProductForm';
 export type { ProductFormProps } from './ProductForm';
 export {

@@ -40,8 +40,9 @@ type createOrderRequest struct {
 		VariantID string `json:"variantId"`
 		Quantity  int    `json:"quantity"`
 	} `json:"items"`
-	Note    string `json:"note"`
-	Channel string `json:"channel"`
+	Note      string `json:"note"`
+	Channel   string `json:"channel"`
+	PromoCode string `json:"promoCode"`
 }
 
 func (h *OrderHandler) Create(c *gin.Context) {
@@ -62,6 +63,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		Pincode:        req.Customer.Pincode,
 		Note:           req.Note,
 		Channel:        req.Channel,
+		PromoCode:      req.PromoCode,
 		IdempotencyKey: strings.TrimSpace(c.GetHeader("Idempotency-Key")),
 		Lines:          make([]models.NewOrderLine, 0, len(req.Items)),
 	}
@@ -84,6 +86,8 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		"orderNumber":   o.OrderNumber,
 		"subtotalPaise": o.SubtotalPaise,
 		"shippingPaise": o.ShippingPaise,
+		"discountPaise": o.DiscountPaise,
+		"promoCode":     o.PromoCode,
 		"totalPaise":    o.TotalPaise,
 		"status":        o.Status,
 		"paymentStatus": o.PaymentStatus,

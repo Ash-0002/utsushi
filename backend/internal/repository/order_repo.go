@@ -34,13 +34,13 @@ func (r *OrderRepo) Create(ctx context.Context, o *models.Order, idempotencyKey 
 			    (customer_name, phone, email, address_line1, address_line2,
 			     city, state, pincode, subtotal_paise, shipping_paise,
 			     total_paise, payment_method, channel, customer_note,
-			     dispatch_by, idempotency_key)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			     dispatch_by, idempotency_key, discount_paise, promo_code)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 			RETURNING id, order_number, status, payment_status, created_at, updated_at`,
 			o.CustomerName, o.Phone, o.Email, o.AddressLine1, o.AddressLine2,
 			o.City, o.State, o.Pincode, o.SubtotalPaise, o.ShippingPaise,
 			o.TotalPaise, o.PaymentMethod, o.Channel, o.CustomerNote,
-			o.DispatchBy, key,
+			o.DispatchBy, key, o.DiscountPaise, o.PromoCode,
 		).Scan(&o.ID, &o.OrderNumber, &o.Status, &o.PaymentStatus,
 			&o.CreatedAt, &o.UpdatedAt)
 		if err != nil {
@@ -66,6 +66,14 @@ func (r *OrderRepo) Create(ctx context.Context, o *models.Order, idempotencyKey 
 				it.Quantity, it.LineTotalPaise,
 			).Scan(&it.ID)
 			if err != nil {
+				return err
+			}
+		}
+
+		// The code is redeemed in the same transaction as the order, so the
+		// order and the use of the code exist together or not at all.
+		if o.Promo != nil {
+			if err := redeemPromoTx(ctx, tx, o.Promo, o.ID, o.Phone); err != nil {
 				return err
 			}
 		}
@@ -99,7 +107,7 @@ func (r *OrderRepo) FindByNumber(ctx context.Context, number string) (*models.Or
 		       address_line2, city, state, pincode, subtotal_paise,
 		       shipping_paise, total_paise, status, payment_status,
 		       payment_method, channel, customer_note, dispatch_by,
-		       created_at, updated_at
+		       created_at, updated_at, discount_paise, promo_code
 		  FROM orders WHERE order_number = $1`
 
 	var o models.Order
@@ -108,7 +116,7 @@ func (r *OrderRepo) FindByNumber(ctx context.Context, number string) (*models.Or
 		&o.AddressLine1, &o.AddressLine2, &o.City, &o.State, &o.Pincode,
 		&o.SubtotalPaise, &o.ShippingPaise, &o.TotalPaise, &o.Status,
 		&o.PaymentStatus, &o.PaymentMethod, &o.Channel, &o.CustomerNote,
-		&o.DispatchBy, &o.CreatedAt, &o.UpdatedAt,
+		&o.DispatchBy, &o.CreatedAt, &o.UpdatedAt, &o.DiscountPaise, &o.PromoCode,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

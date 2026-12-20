@@ -6,6 +6,7 @@
  * component that throws takes the whole page (and the build) with it.
  */
 
+import { API_BASE_URL } from '@/lib/api-base';
 import type { SignInput, SignedUpload } from '@/lib/upload';
 import type {
   ApiErrorBody,
@@ -14,16 +15,18 @@ import type {
   CreatedOrder,
   CreatedQuote,
   Envelope,
+  InstagramPostPublic,
   NewOrderRequest,
   PageMeta,
   Product,
   ProductDetail,
   ProductQuery,
+  PromoPreview,
   QuoteSubmission,
   TrackedOrder,
 } from '@/types';
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
+export { API_BASE_URL };
 
 const API_PREFIX = '/api/v1';
 
@@ -306,4 +309,42 @@ export async function signQuoteUpload(
     return { ok: false, error: networkError(err) };
   }
   return readEnvelope<SignedUpload>(response);
+}
+
+/* --------------------------------------------------- instagram and promos */
+
+/** GET /instagram — the posts the owner chose for the home page strip. */
+export function getInstagramPosts(
+  options: RequestOptions = {},
+): Promise<ApiResult<InstagramPostPublic[]>> {
+  return request<InstagramPostPublic[]>('/instagram', undefined, {
+    revalidate: 60,
+    ...options,
+  });
+}
+
+/**
+ * POST /promo/preview — what would this code take off a basket this size?
+ *
+ * Display only. The order is priced again on the server and the discount it
+ * gives is whatever the server works out then, so a stale or edited preview
+ * cannot change what the customer pays.
+ */
+export async function previewPromo(
+  input: { code: string; subtotalPaise: number; phone?: string },
+  options: RequestOptions = {},
+): Promise<ApiResult<PromoPreview>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${API_PREFIX}/promo/preview`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    });
+  } catch (err) {
+    return { ok: false, error: networkError(err) };
+  }
+  return readEnvelope<PromoPreview>(response);
 }

@@ -120,6 +120,7 @@ type Request struct {
 // Response is the recorded result, with the envelope already picked apart.
 type Response struct {
 	Status int
+	Header http.Header
 	Raw    []byte
 	// Data is the "data" member of the success envelope, left as raw JSON so
 	// a test can assert on exactly the keys it cares about.
@@ -170,6 +171,7 @@ func (e *Env) Do(t *testing.T, req Request) *Response {
 
 	out := &Response{
 		Status:  rec.Code,
+		Header:  rec.Header(),
 		Raw:     rec.Body.Bytes(),
 		Cookies: rec.Result().Cookies(),
 	}

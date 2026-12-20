@@ -15,18 +15,42 @@ type DB struct {
 	Pool *pgxpool.Pool
 }
 
+// parseConfig reads a connection string and removes what this driver cannot
+// take.
+//
+// Neon's copy-paste string ends in "&channel_binding=require". This version of
+// pgx does not know that option, so it forwards it to Postgres as a server
+// setting, and Postgres refuses the connection with "unrecognized
+// configuration parameter". The option only asks the client to verify the
+// server during authentication, and sslmode=require still encrypts the link,
+// so dropping it here turns a pasted string that fails into one that works.
+func parseConfig(url string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	delete(cfg.ConnConfig.RuntimeParams, "channel_binding")
+	return cfg, nil
+}
+
 // Connect opens the pool and verifies it before returning, so a bad
 // DATABASE_URL fails at boot rather than on the first request.
 func Connect(ctx context.Context, url string) (*DB, error) {
-	cfg, err := pgxpool.ParseConfig(url)
+	cfg, err := parseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
 	}
 
 	// Neon's free tier is modest and the API is not write-heavy. These numbers
 	// are deliberately small; raise them when the pool is actually the limit.
+	//
+	// MinConns is 0 on purpose. A pool that insists on one open connection
+	// reconnects the moment Neon suspends an idle database, which wakes it
+	// again, which keeps compute running around the clock and spends the
+	// free plan's monthly hours in about four days. With 0, an idle database
+	// stays asleep until a real request needs it.
 	cfg.MaxConns = 10
-	cfg.MinConns = 1
+	cfg.MinConns = 0
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute

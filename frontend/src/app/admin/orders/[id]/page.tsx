@@ -158,6 +158,14 @@ export default function AdminOrderDetailPage() {
                   {formatPaise(order.subtotalPaise ?? 0)}
                 </span>
               </DetailRow>
+              {order.discountPaise ? (
+                <DetailRow label="Discount">
+                  <span className="font-mono tabular-nums">
+                    &minus;{formatPaise(order.discountPaise)}
+                  </span>
+                  {order.promoCode ? <span className="ml-2 font-mono">{order.promoCode}</span> : null}
+                </DetailRow>
+              ) : null}
               <DetailRow label="Shipping">
                 <span className="font-mono tabular-nums">
                   {formatPaise(order.shippingPaise ?? 0)}

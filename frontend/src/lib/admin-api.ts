@@ -15,9 +15,14 @@
  *  2. A 401 triggers one silent refresh and one replay. See `attemptRefresh`.
  */
 
+import { API_BASE_URL } from '@/lib/api-base';
 import type { SignInput, SignedUpload } from '@/lib/upload';
 import type {
   AdminDashboard,
+  AdminInstagramPost,
+  AdminPromo,
+  InstagramWrite,
+  PromoWrite,
   AdminOrderEnvelope,
   AdminOrderListItem,
   AdminProduct,
@@ -36,7 +41,6 @@ import type {
 } from '@/types/admin';
 import type { ApiErrorBody, ApiErrorEnvelope, Category, Envelope, PageMeta } from '@/types';
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
 
 const ADMIN_PREFIX = '/api/v1/admin';
 
@@ -468,4 +472,52 @@ export function putSettings(patch: AdminSettings): Promise<ApiResult<AdminSettin
 /** Sign an upload of a product image into the public bucket. Admin only. */
 export function signProductImage(body: SignInput): Promise<ApiResult<SignedUpload>> {
   return send<SignedUpload>('/uploads/sign', { method: 'POST', body: body as unknown as Json });
+}
+
+/* -------------------------------------------------------------- instagram */
+
+export function listInstagramPosts(
+  options: RequestOptions = {},
+): Promise<ApiResult<AdminInstagramPost[]>> {
+  return send<AdminInstagramPost[]>('/instagram', options);
+}
+
+export function createInstagramPost(body: InstagramWrite): Promise<ApiResult<AdminInstagramPost>> {
+  return send<AdminInstagramPost>('/instagram', { method: 'POST', body: body as unknown as Json });
+}
+
+export function updateInstagramPost(
+  id: string,
+  body: Partial<InstagramWrite>,
+): Promise<ApiResult<AdminInstagramPost>> {
+  return send<AdminInstagramPost>(`/instagram/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: body as unknown as Json,
+  });
+}
+
+export function deleteInstagramPost(id: string): Promise<ApiResult<void>> {
+  return send<void>(`/instagram/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/* ------------------------------------------------------------------ promos */
+
+export function listPromos(options: RequestOptions = {}): Promise<ApiResult<AdminPromo[]>> {
+  return send<AdminPromo[]>('/promos', options);
+}
+
+export function createPromo(body: PromoWrite): Promise<ApiResult<AdminPromo>> {
+  return send<AdminPromo>('/promos', { method: 'POST', body: body as unknown as Json });
+}
+
+export function updatePromo(id: string, body: PromoWrite): Promise<ApiResult<AdminPromo>> {
+  return send<AdminPromo>(`/promos/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: body as unknown as Json,
+  });
+}
+
+/** 409 once an order has used the code: switch it off instead. */
+export function deletePromo(id: string): Promise<ApiResult<void>> {
+  return send<void>(`/promos/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

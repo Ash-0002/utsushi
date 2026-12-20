@@ -17,6 +17,7 @@ a reseller.
 | `docs/`     | Architecture, schema, API and flow documentation. Read this first |
 | `backend/`  | Go 1.23 + Gin API, PostgreSQL (Neon)                              |
 | `frontend/` | Next.js 15 + TypeScript + Tailwind, storefront and admin panel    |
+| `Dockerfile`, `render.yaml`, `docker/` | The free-tier deployment. Start at `docs/DEPLOY.md` |
 
 ---
 

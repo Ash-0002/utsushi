@@ -183,3 +183,39 @@ func TestQuoteRefusesKeysWeDidNotIssue(t *testing.T) {
 		}
 	}
 }
+
+// Instagram covers go under social/, only when an admin asks, and the public
+// route cannot be talked into writing there. An unknown purpose is not a way to
+// choose any other prefix.
+func TestSocialCoverPrefixIsAdminOnly(t *testing.T) {
+	env := testsupport.NewEnvWithOptions(t, testsupport.EnvOptions{Config: testsupport.WithTestStorage})
+	admin := env.LoginAdmin(t, "owner@example.com")
+
+	body := signBody("cover.webp", "image/webp", 90_000)
+	body["purpose"] = "social"
+	res := env.Do(t, admin.AsAdmin(http.MethodPost, "/api/v1/admin/uploads/sign", body))
+	res.ExpectStatus(t, http.StatusOK)
+	var out signedUpload
+	res.DecodeData(t, &out)
+	if !strings.HasPrefix(out.Key, "social/") || out.PublicURL == "" {
+		t.Errorf("social cover: %+v", out)
+	}
+
+	body["purpose"] = "../../quote"
+	res = env.Do(t, admin.AsAdmin(http.MethodPost, "/api/v1/admin/uploads/sign", body))
+	res.ExpectStatus(t, http.StatusOK)
+	res.DecodeData(t, &out)
+	if !strings.HasPrefix(out.Key, "product/") {
+		t.Errorf("an unknown purpose chose its own prefix: %s", out.Key)
+	}
+
+	// The public route ignores purpose entirely.
+	pub := signBody("knob.stl", "", 1_000_000)
+	pub["purpose"] = "social"
+	res = env.Do(t, testsupport.Request{Method: http.MethodPost, Path: "/api/v1/uploads/sign", Body: pub})
+	res.ExpectStatus(t, http.StatusOK)
+	res.DecodeData(t, &out)
+	if !strings.HasPrefix(out.Key, "quote/") {
+		t.Errorf("public sign honoured purpose: %s", out.Key)
+	}
+}
