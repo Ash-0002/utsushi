@@ -17,6 +17,13 @@ import (
 // check and the write can be atomic without putting the rule in SQL.
 var ErrTransitionRejected = errors.New("transition rejected")
 
+// ErrOrderCancelled is a checklist change on a cancelled order. Nothing is
+// being printed for it, so there is nothing to tick off.
+var ErrOrderCancelled = errors.New("order cancelled")
+
+// ErrItemNotFound is a checklist change for an item that is not in that order.
+var ErrItemNotFound = errors.New("order item not found")
+
 // unfulfilledSQL is the work-queue definition, written once. A delivered or
 // cancelled order is finished; everything else still needs a human.
 const unfulfilledSQL = `(o.status NOT IN ('delivered','cancelled'))`
@@ -26,7 +33,10 @@ const adminOrderColumns = `
 	o.address_line2, o.city, o.state, o.pincode, o.subtotal_paise,
 	o.shipping_paise, o.total_paise, o.status, o.payment_status,
 	o.payment_method, o.channel, o.customer_note, o.dispatch_by,
-	o.created_at, o.updated_at, o.discount_paise, o.promo_code`
+	o.created_at, o.updated_at, o.discount_paise, o.promo_code,
+	o.payment_ref, o.admin_note, o.source,
+	(SELECT count(*) FROM order_items i WHERE i.order_id = o.id AND i.is_done),
+	(SELECT count(*) FROM order_items i WHERE i.order_id = o.id)`
 
 // AdminList is the order queue. Default sort is oldest unfulfilled first,
 // because this screen is a to-do list and not a news feed: the order that has
@@ -45,6 +55,10 @@ func (r *OrderRepo) AdminList(ctx context.Context, f models.OrderFilter) ([]mode
 	if f.PaymentStatus != "" {
 		args = append(args, f.PaymentStatus)
 		where = append(where, fmt.Sprintf("o.payment_status = $%d", len(args)))
+	}
+	if f.Source != "" {
+		args = append(args, f.Source)
+		where = append(where, fmt.Sprintf("o.source = $%d", len(args)))
 	}
 	if f.Query != "" {
 		args = append(args, f.Query)
@@ -118,7 +132,107 @@ func (r *OrderRepo) FindByID(ctx context.Context, id string) (*models.Order, err
 	if o.Events, err = r.events(ctx, o.ID); err != nil {
 		return nil, err
 	}
+	if err = r.loadLinks(ctx, o); err != nil {
+		return nil, err
+	}
 	return o, nil
+}
+
+// loadLinks fills in the return and replacement links in both directions: the
+// order this one points at, and the orders that point at this one.
+func (r *OrderRepo) loadLinks(ctx context.Context, o *models.Order) error {
+	var link models.OrderLink
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT r.id, r.order_number, o.relation_kind
+		  FROM orders o JOIN orders r ON r.id = o.related_order_id
+		 WHERE o.id = $1`, o.ID).Scan(&link.ID, &link.OrderNumber, &link.Kind)
+	switch {
+	case err == nil:
+		o.RelatedOrder = &link
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, order_number, relation_kind, status
+		  FROM orders WHERE related_order_id = $1 ORDER BY created_at`, o.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l models.OrderLink
+		if err := rows.Scan(&l.ID, &l.OrderNumber, &l.Kind, &l.Status); err != nil {
+			return err
+		}
+		o.LinkedOrders = append(o.LinkedOrders, l)
+	}
+	return rows.Err()
+}
+
+// SetItemDone ticks a line on or off the production checklist. It is not an
+// order event: the timeline records status changes, not every plate.
+//
+// The order row is locked first so a cancel and a tick cannot cross. A nil
+// order means the order does not exist; ErrItemNotFound means the item is not
+// one of its lines.
+func (r *OrderRepo) SetItemDone(ctx context.Context, orderID, itemID string, done bool) (*models.Order, error) {
+	var found bool
+	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
+		var status string
+		err := tx.QueryRow(ctx,
+			`SELECT status FROM orders WHERE id = $1 FOR UPDATE`, orderID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+
+		if status == "cancelled" {
+			return ErrOrderCancelled
+		}
+		tag, err := tx.Exec(ctx,
+			`UPDATE order_items SET is_done = $3 WHERE id = $2 AND order_id = $1`,
+			orderID, itemID, done)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrItemNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	return r.FindByID(ctx, orderID)
+}
+
+// Sources lists every source tag in use with its order count, most used
+// first. It feeds the suggestions on the new-order form.
+func (r *OrderRepo) Sources(ctx context.Context) ([]models.SourceCount, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT source, count(*) FROM orders
+		 GROUP BY source ORDER BY count(*) DESC, source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]models.SourceCount, 0, 8)
+	for rows.Next() {
+		var sc models.SourceCount
+		if err := rows.Scan(&sc.Source, &sc.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
 }
 
 // UpdateStatus moves an order and records the move in order_events in the
@@ -231,14 +345,17 @@ func (r *OrderRepo) UpdateAdminNote(ctx context.Context, id string, note *string
 
 func scanAdminOrder(rows pgx.Rows) (*models.Order, error) {
 	var o models.Order
+	var done, total int
 	if err := rows.Scan(
 		&o.ID, &o.OrderNumber, &o.CustomerName, &o.Phone, &o.Email,
 		&o.AddressLine1, &o.AddressLine2, &o.City, &o.State, &o.Pincode,
 		&o.SubtotalPaise, &o.ShippingPaise, &o.TotalPaise, &o.Status,
 		&o.PaymentStatus, &o.PaymentMethod, &o.Channel, &o.CustomerNote,
 		&o.DispatchBy, &o.CreatedAt, &o.UpdatedAt, &o.DiscountPaise, &o.PromoCode,
+		&o.PaymentRef, &o.AdminNote, &o.Source, &done, &total,
 	); err != nil {
 		return nil, err
 	}
+	o.ItemsDone, o.ItemsTotal = &done, &total
 	return &o, nil
 }

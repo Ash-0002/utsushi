@@ -19,10 +19,40 @@ func NewOrderRepo(d *db.DB) *OrderRepo { return &OrderRepo{db: d} }
 // repeat submission. The service turns it into "return the existing order".
 var ErrDuplicateIdempotencyKey = errors.New("duplicate idempotency key")
 
+// ErrRelatedOrderMissing is a return or replacement that points at an order
+// that does not exist.
+var ErrRelatedOrderMissing = errors.New("related order missing")
+
 // Create writes the order, its items and the opening event in one
 // transaction. The caller has already priced everything; this function does
 // no arithmetic of its own.
 func (r *OrderRepo) Create(ctx context.Context, o *models.Order, idempotencyKey string) error {
+	return r.create(ctx, o, idempotencyKey, "Order placed by the customer.", nil)
+}
+
+// CreateManual is Create for an order the owner types in by hand. The same
+// transaction writes the order, its lines and the opening event, which names
+// the admin who entered it.
+func (r *OrderRepo) CreateManual(ctx context.Context, o *models.Order, note string, by *string) error {
+	err := r.create(ctx, o, "", note, by)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
+		pgErr.ConstraintName == "orders_related_order_id_fkey" {
+		return ErrRelatedOrderMissing
+	}
+	return err
+}
+
+// OrderExists says whether an order id is real, for the return and
+// replacement link.
+func (r *OrderRepo) OrderExists(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	err := r.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)`, id).Scan(&ok)
+	return ok, err
+}
+
+func (r *OrderRepo) create(ctx context.Context, o *models.Order, idempotencyKey, eventNote string, by *string) error {
 	return r.db.InTx(ctx, func(tx pgx.Tx) error {
 		var key *string
 		if idempotencyKey != "" {
@@ -34,14 +64,21 @@ func (r *OrderRepo) Create(ctx context.Context, o *models.Order, idempotencyKey 
 			    (customer_name, phone, email, address_line1, address_line2,
 			     city, state, pincode, subtotal_paise, shipping_paise,
 			     total_paise, payment_method, channel, customer_note,
-			     dispatch_by, idempotency_key, discount_paise, promo_code)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-			RETURNING id, order_number, status, payment_status, created_at, updated_at`,
+			     dispatch_by, idempotency_key, discount_paise, promo_code,
+			     source, payment_status, payment_ref, admin_note,
+			     related_order_id, relation_kind)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
+			        COALESCE(NULLIF($19::TEXT, ''), 'website'),
+			        COALESCE(NULLIF($20::TEXT, ''), 'pending'),
+			        $21, $22, $23, $24)
+			RETURNING id, order_number, status, payment_status, source, created_at, updated_at`,
 			o.CustomerName, o.Phone, o.Email, o.AddressLine1, o.AddressLine2,
 			o.City, o.State, o.Pincode, o.SubtotalPaise, o.ShippingPaise,
 			o.TotalPaise, o.PaymentMethod, o.Channel, o.CustomerNote,
 			o.DispatchBy, key, o.DiscountPaise, o.PromoCode,
-		).Scan(&o.ID, &o.OrderNumber, &o.Status, &o.PaymentStatus,
+			o.Source, o.PaymentStatus, o.PaymentRef, o.AdminNote,
+			o.RelatedOrderID, o.RelationKind,
+		).Scan(&o.ID, &o.OrderNumber, &o.Status, &o.PaymentStatus, &o.Source,
 			&o.CreatedAt, &o.UpdatedAt)
 		if err != nil {
 			var pgErr *pgconn.PgError
@@ -79,9 +116,9 @@ func (r *OrderRepo) Create(ctx context.Context, o *models.Order, idempotencyKey 
 		}
 
 		_, err = tx.Exec(ctx, `
-			INSERT INTO order_events (order_id, from_status, to_status, note)
-			VALUES ($1, NULL, $2, $3)`,
-			o.ID, o.Status, "Order placed by the customer.")
+			INSERT INTO order_events (order_id, from_status, to_status, note, created_by)
+			VALUES ($1, NULL, $2, $3, $4)`,
+			o.ID, o.Status, eventNote, by)
 		return err
 	})
 }
@@ -138,7 +175,7 @@ func (r *OrderRepo) items(ctx context.Context, orderID string) ([]models.OrderIt
 	rows, err := r.db.Pool.Query(ctx, `
 		SELECT id, product_id, variant_id, product_name_snapshot,
 		       colour_snapshot, material_snapshot, unit_price_paise,
-		       quantity, line_total_paise
+		       quantity, line_total_paise, is_done
 		  FROM order_items WHERE order_id = $1 ORDER BY created_at`, orderID)
 	if err != nil {
 		return nil, err
@@ -150,7 +187,7 @@ func (r *OrderRepo) items(ctx context.Context, orderID string) ([]models.OrderIt
 		var it models.OrderItem
 		if err := rows.Scan(&it.ID, &it.ProductID, &it.VariantID,
 			&it.ProductNameSnapshot, &it.ColourSnapshot, &it.MaterialSnapshot,
-			&it.UnitPricePaise, &it.Quantity, &it.LineTotalPaise); err != nil {
+			&it.UnitPricePaise, &it.Quantity, &it.LineTotalPaise, &it.IsDone); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

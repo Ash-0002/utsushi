@@ -7,15 +7,15 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Input, Select, buttonClasses } from '@/components/ui';
-import { formatPaise } from '@/lib/money';
+import { formatPaise, percentOff } from '@/lib/money';
 import { listProducts } from '@/lib/admin-api';
 import {
   EmptyPanel,
   ErrorPanel,
+  FilterBar,
   LoadingRows,
   PageHeader,
   Pager,
-  Panel,
   formatMinutes,
 } from '@/components/admin';
 import type { AdminProduct } from '@/types/admin';
@@ -29,6 +29,16 @@ const STATUS_OPTIONS = [
   { value: 'active', label: 'active' },
   { value: 'archived', label: 'archived' },
 ];
+
+/** "20% off" beside the price when a compare-at price is set. */
+function OffBadge({ product }: { product: AdminProduct }) {
+  const off = percentOff(product.pricePaise, product.compareAtPaise);
+  return off ? (
+    <Badge tone="accent" className="ml-2">
+      {off}% off
+    </Badge>
+  ) : null;
+}
 
 export default function AdminProductsPage() {
   const [status, setStatus] = useState<ProductStatus | ''>('');
@@ -74,6 +84,14 @@ export default function AdminProductsPage() {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
+  const filtered = status !== '' || search !== '' || debounced !== '';
+  const resetFilters = useCallback(() => {
+    setStatus('');
+    setSearch('');
+    setDebounced('');
+    setPage(1);
+  }, []);
+
   return (
     <>
       <PageHeader
@@ -86,26 +104,24 @@ export default function AdminProductsPage() {
         }
       />
 
-      <Panel className="mb-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Select
-            id="product-status"
-            label="Status"
-            value={status}
-            options={STATUS_OPTIONS}
-            onChange={(e) => setStatus(e.target.value as ProductStatus | '')}
-          />
-          <Input
-            id="product-search"
-            label="Search"
-            type="search"
-            placeholder="pen cup"
-            hint="Name or slug."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-      </Panel>
+      <FilterBar active={filtered} onReset={resetFilters} className="sm:grid-cols-2">
+        <Select
+          id="product-status"
+          label="Status"
+          value={status}
+          options={STATUS_OPTIONS}
+          onChange={(e) => setStatus(e.target.value as ProductStatus | '')}
+        />
+        <Input
+          id="product-search"
+          label="Search"
+          type="search"
+          placeholder="pen cup"
+          hint="Name or slug."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </FilterBar>
 
       {loading && rows === null ? (
         <LoadingRows rows={6} />
@@ -166,6 +182,7 @@ export default function AdminProductsPage() {
                     </td>
                     <td className="px-3 py-3 font-mono text-sm tabular-nums text-accent">
                       {formatPaise(product.pricePaise)}
+                      <OffBadge product={product} />
                     </td>
                     <td className="px-3 py-3 font-mono text-xs tabular-nums text-muted">
                       {formatMinutes(product.printTimeMinutes)}
@@ -212,6 +229,7 @@ export default function AdminProductsPage() {
                     </div>
                     <span className="font-mono text-sm tabular-nums text-accent">
                       {formatPaise(product.pricePaise)}
+                      <OffBadge product={product} />
                     </span>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2">

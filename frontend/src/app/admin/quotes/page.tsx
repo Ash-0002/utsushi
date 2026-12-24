@@ -16,6 +16,7 @@ import { getQuote, listQuotes, updateQuote } from '@/lib/admin-api';
 import {
   EmptyPanel,
   ErrorPanel,
+  FilterBar,
   LoadingRows,
   Notice,
   PageHeader,
@@ -177,17 +178,22 @@ export default function AdminQuotesPage() {
         </div>
       ) : null}
 
-      <Panel className="mb-4">
-        <div className="sm:max-w-xs">
-          <Select
-            id="quote-status"
-            label="Status"
-            value={status}
-            options={STATUS_OPTIONS}
-            onChange={(e) => setStatus(e.target.value as QuoteStatus | '')}
-          />
-        </div>
-      </Panel>
+      <FilterBar
+        active={status !== ''}
+        onReset={() => {
+          setStatus('');
+          setPage(1);
+        }}
+        className="sm:max-w-xs"
+      >
+        <Select
+          id="quote-status"
+          label="Status"
+          value={status}
+          options={STATUS_OPTIONS}
+          onChange={(e) => setStatus(e.target.value as QuoteStatus | '')}
+        />
+      </FilterBar>
 
       {loading && rows === null ? (
         <LoadingRows rows={4} />

@@ -56,7 +56,10 @@ var wantRoutes = []string{
 	"DELETE /api/v1/admin/categories/:id",
 
 	"GET /api/v1/admin/orders",
+	"POST /api/v1/admin/orders",
+	"GET /api/v1/admin/orders/sources",
 	"GET /api/v1/admin/orders/:id",
+	"PATCH /api/v1/admin/orders/:id/items/:itemId",
 	"PATCH /api/v1/admin/orders/:id/status",
 	"PATCH /api/v1/admin/orders/:id/payment",
 	"PATCH /api/v1/admin/orders/:id/note",

@@ -25,10 +25,12 @@ const (
 )
 
 type settingSpec struct {
-	kind    settingKind
-	maxLen  int
-	minInt  int
-	message string
+	kind   settingKind
+	maxLen int
+	minInt int
+	// allowEmpty lets an int setting stay blank, meaning "not set yet".
+	allowEmpty bool
+	message    string
 }
 
 // settingSpecs is the whole settings vocabulary. A key that is not in this
@@ -44,6 +46,10 @@ var settingSpecs = map[string]settingSpec{
 	"dispatch_days_max":             {kind: kindInt, minInt: 0},
 	"accepting_orders":              {kind: kindBool},
 	"shop_announcement":             {kind: kindText, maxLen: 160},
+	// Costing inputs for the admin product form. Private: ShopConfig below
+	// does not carry them.
+	"electricity_rate_per_kwh_paise": {kind: kindInt, minInt: 0, allowEmpty: true},
+	"printer_power_watts":            {kind: kindInt, minInt: 0, allowEmpty: true},
 }
 
 // vpaRe is deliberately loose. Banks invent handles constantly and a strict
@@ -155,6 +161,9 @@ func normaliseSetting(spec settingSpec, raw string) (string, error) {
 
 	switch spec.kind {
 	case kindInt:
+		if value == "" && spec.allowEmpty {
+			return "", nil
+		}
 		n, err := strconv.Atoi(value)
 		if err != nil {
 			return "", errors.New("Enter a whole number.")

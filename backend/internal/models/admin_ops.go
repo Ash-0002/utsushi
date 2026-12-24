@@ -9,6 +9,8 @@ package models
 type OrderFilter struct {
 	Status        string
 	PaymentStatus string
+	// Source is the order source tag, already normalised.
+	Source string
 	// Query matches an order number or a phone number.
 	Query string
 	Page  int
@@ -53,8 +55,12 @@ type ProductInput struct {
 	IsMadeToOrder    *bool
 	Status           *string
 	Position         *int
-	Variants         []VariantInput
-	Media            []MediaInput
+	// ExtraCostPaise and FilamentPricePerKgPaise are admin-only costing inputs.
+	ExtraCostPaise          *int
+	FilamentPricePerKgPaise *int
+	ClearFilamentPricePerKg bool
+	Variants                []VariantInput
+	Media                   []MediaInput
 }
 
 type VariantInput struct {
@@ -64,6 +70,9 @@ type VariantInput struct {
 	PriceDeltaPaise int
 	IsAvailable     bool
 	Position        int
+	// ImageURL is empty when the colour has no picture of its own.
+	ImageURL                string
+	FilamentPricePerKgPaise *int
 }
 
 type MediaInput struct {
@@ -82,4 +91,42 @@ type CategoryInput struct {
 	Description *string
 	Position    *int
 	IsActive    *bool
+}
+
+// ManualOrder is an order the owner enters by hand, for sales that did not
+// come through checkout. Like NewOrder it carries no catalogue prices: a
+// catalogue line is priced by the server.
+type ManualOrder struct {
+	Name          string
+	Phone         string
+	Email         string
+	AddressLine1  string
+	AddressLine2  string
+	City          string
+	State         string
+	Pincode       string
+	Source        string
+	ShippingPaise int
+	PaymentStatus string
+	PaymentRef    string
+	AdminNote     string
+	CustomerNote  string
+	// RelatedOrderID and RelationKind link a return or replacement to the
+	// order it is about. Both or neither.
+	RelatedOrderID string
+	RelationKind   string
+	Lines          []ManualOrderLine
+}
+
+// ManualOrderLine is either a catalogue line (ProductID set) or a custom one
+// (Name and UnitPricePaise set).
+type ManualOrderLine struct {
+	ProductID string
+	VariantID string
+	// NoCharge prices a catalogue line at zero, for a replacement. The client
+	// still sends no amount.
+	NoCharge       bool
+	Name           string
+	UnitPricePaise int
+	Quantity       int
 }

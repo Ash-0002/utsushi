@@ -2,19 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import { dispatchCart } from '@/lib/cart';
-import { formatPaise, unitPaise } from '@/lib/money';
+import { formatPaise, percentOff, unitPaise } from '@/lib/money';
 import { leadTimeLabel } from '@/lib/specs';
-import { Button } from '@/components/ui';
-import type { Product, Variant } from '@/types';
+import { Badge, Button } from '@/components/ui';
+import type { Product } from '@/types';
+import { useColour } from './ColourSelection';
 import { SwatchPicker } from './SwatchPicker';
 
 export interface ProductPurchaseProps {
   product: Product;
-}
-
-function firstSelectable(variants: readonly Variant[]): Variant | null {
-  const ordered = [...variants].sort((a, b) => a.position - b.position);
-  return ordered.find((variant) => variant.isAvailable) ?? ordered[0] ?? null;
 }
 
 /**
@@ -23,13 +19,18 @@ function firstSelectable(variants: readonly Variant[]): Variant | null {
  * mobile — from one piece of state.
  */
 export function ProductPurchase({ product }: ProductPurchaseProps) {
-  const [selected, setSelected] = useState<Variant | null>(() => firstSelectable(product.variants));
+  const { selected, choose } = useColour();
   const [queued, setQueued] = useState(false);
 
   const price = useMemo(
     () => unitPaise(product.pricePaise, selected?.priceDeltaPaise ?? 0),
     [product.pricePaise, selected],
   );
+
+  /* The offer moves with the colour: its extra price lifts both numbers. */
+  const delta = selected?.priceDeltaPaise ?? 0;
+  const compareAt = product.compareAtPaise ? product.compareAtPaise + delta : null;
+  const off = percentOff(price, compareAt);
 
   const canOrder = Boolean(selected?.isAvailable);
 
@@ -46,7 +47,17 @@ export function ProductPurchase({ product }: ProductPurchaseProps) {
     <>
       <div className="rounded-lg border border-line bg-panel p-4">
         <div className="flex items-baseline justify-between gap-4">
-          <p className="font-mono text-2xl font-bold text-accent">{formatPaise(price)}</p>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xl font-bold text-accent">
+            {formatPaise(price)}
+            {off && compareAt ? (
+              <>
+                <span className="text-sm font-normal text-dim line-through">
+                  {formatPaise(compareAt)}
+                </span>
+                <Badge tone="accent">{off}% off</Badge>
+              </>
+            ) : null}
+          </p>
           <p className="font-mono text-2xs uppercase text-muted">{leadTimeLabel(product)}</p>
         </div>
 
@@ -62,7 +73,7 @@ export function ProductPurchase({ product }: ProductPurchaseProps) {
               <SwatchPicker
                 variants={product.variants}
                 selectedId={selected?.id ?? null}
-                onSelect={setSelected}
+                onSelect={choose}
               />
             </div>
           </div>

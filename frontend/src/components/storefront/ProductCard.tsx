@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
-import { formatPaise, discountPercent } from '@/lib/money';
+import { formatPaise, percentOff } from '@/lib/money';
 import { primaryMedia } from '@/lib/specs';
 import type { Product, Variant } from '@/types';
 import { Badge } from '@/components/ui';
@@ -43,7 +43,7 @@ export interface ProductCardProps {
 }
 
 export function ProductCard({ product, priority = false }: ProductCardProps) {
-  const discount = discountPercent(product.pricePaise, product.compareAtPaise);
+  const discount = percentOff(product.pricePaise, product.compareAtPaise);
 
   return (
     <article className="group h-full">
@@ -60,7 +60,7 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
           />
           {discount ? (
             <Badge tone="accent" className="absolute left-2 top-2">
-              -{discount}%
+              {discount}% off
             </Badge>
           ) : null}
         </div>
@@ -71,7 +71,7 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
           <div className="flex items-center justify-between gap-3">
             <p className="font-mono text-base font-bold text-accent">
               {formatPaise(product.pricePaise)}
-              {product.compareAtPaise ? (
+              {discount && product.compareAtPaise ? (
                 <span className="ml-2 font-normal text-2xs text-dim line-through">
                   {formatPaise(product.compareAtPaise)}
                 </span>

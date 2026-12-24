@@ -21,6 +21,8 @@ var knownSettings = []string{
 	"dispatch_days_max",
 	"accepting_orders",
 	"shop_announcement",
+	"electricity_rate_per_kwh_paise",
+	"printer_power_watts",
 }
 
 type shopConfig struct {

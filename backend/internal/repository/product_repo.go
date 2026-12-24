@@ -20,7 +20,7 @@ const productColumns = `
 	p.material, p.layer_height_mm, p.weight_g, p.print_time_minutes,
 	p.dimensions_mm, p.heat_limit_c, p.price_paise, p.compare_at_paise,
 	p.lead_time_days, p.is_made_to_order, p.status, p.position,
-	p.created_at, p.updated_at`
+	p.created_at, p.updated_at, p.extra_cost_paise, p.filament_price_per_kg_paise`
 
 // List applies the storefront filters. Every value is a bind parameter: there
 // is no string interpolation of user input anywhere in this function.
@@ -188,7 +188,8 @@ func (r *ProductRepo) attachVariantsAndMedia(ctx context.Context, products []mod
 
 	const variantSQL = `
 		SELECT id, product_id, colour_name, colour_hex, sku,
-		       price_delta_paise, is_available, position
+		       price_delta_paise, is_available, position,
+		       image_url, filament_price_per_kg_paise
 		  FROM product_variants
 		 WHERE product_id = ANY($1)
 		 ORDER BY position, colour_name`
@@ -200,7 +201,8 @@ func (r *ProductRepo) attachVariantsAndMedia(ctx context.Context, products []mod
 	for vrows.Next() {
 		var v models.Variant
 		if err := vrows.Scan(&v.ID, &v.ProductID, &v.ColourName, &v.ColourHex,
-			&v.SKU, &v.PriceDeltaPaise, &v.IsAvailable, &v.Position); err != nil {
+			&v.SKU, &v.PriceDeltaPaise, &v.IsAvailable, &v.Position,
+			&v.ImageURL, &v.FilamentPricePerKgPaise); err != nil {
 			vrows.Close()
 			return err
 		}
@@ -247,6 +249,7 @@ func scanProducts(rows pgx.Rows) ([]models.Product, error) {
 			&p.PrintTimeMinutes, &p.DimensionsMm, &p.HeatLimitC, &p.PricePaise,
 			&p.CompareAtPaise, &p.LeadTimeDays, &p.IsMadeToOrder, &p.Status,
 			&p.Position, &p.CreatedAt, &p.UpdatedAt,
+			&p.ExtraCostPaise, &p.FilamentPricePerKgPaise,
 		); err != nil {
 			return nil, err
 		}

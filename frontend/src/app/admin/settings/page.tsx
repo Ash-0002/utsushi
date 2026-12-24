@@ -37,11 +37,14 @@ interface FormState {
   dispatch_days_max: string;
   shop_announcement: string;
   accepting_orders: boolean;
+  electricityRupees: string;
+  printer_power_watts: string;
 }
 
 function toForm(settings: AdminSettings): FormState {
   const flat = Number.parseInt(settings.flat_shipping_paise ?? '', 10);
   const free = Number.parseInt(settings.free_shipping_threshold_paise ?? '', 10);
+  const rate = Number.parseInt(settings.electricity_rate_per_kwh_paise ?? '', 10);
   return {
     whatsapp_number: settings.whatsapp_number ?? '',
     upi_vpa: settings.upi_vpa ?? '',
@@ -52,6 +55,8 @@ function toForm(settings: AdminSettings): FormState {
     dispatch_days_max: settings.dispatch_days_max ?? '',
     shop_announcement: settings.shop_announcement ?? '',
     accepting_orders: (settings.accepting_orders ?? 'true').toLowerCase() === 'true',
+    electricityRupees: Number.isFinite(rate) ? paiseToRupeeInput(rate) : '',
+    printer_power_watts: settings.printer_power_watts ?? '',
   };
 }
 
@@ -119,6 +124,13 @@ export default function AdminSettingsPage() {
     ) {
       found.dispatch_days_max = 'The maximum cannot be below the minimum.';
     }
+    const electricityPaise = rupeesToPaise(form.electricityRupees);
+    if (form.electricityRupees.trim() !== '' && electricityPaise === null) {
+      found.electricityRupees = 'Rupees, up to two decimals.';
+    }
+    if (form.printer_power_watts.trim() !== '' && !isWholeNumber(form.printer_power_watts)) {
+      found.printer_power_watts = 'Whole watts.';
+    }
     if (form.whatsapp_number.trim() !== '' && !/^\+?[0-9\s-]{10,16}$/.test(form.whatsapp_number)) {
       found.whatsapp_number = 'Digits, optionally with +91.';
     }
@@ -135,6 +147,9 @@ export default function AdminSettingsPage() {
       dispatch_days_max: form.dispatch_days_max.trim(),
       shop_announcement: form.shop_announcement.trim(),
       accepting_orders: form.accepting_orders ? 'true' : 'false',
+      electricity_rate_per_kwh_paise:
+        form.electricityRupees.trim() === '' ? '' : String(electricityPaise ?? 0),
+      printer_power_watts: form.printer_power_watts.trim(),
     };
 
     const patch: AdminSettings = {};
@@ -279,6 +294,35 @@ export default function AdminSettingsPage() {
                 checked={form.accepting_orders}
                 onChange={(next) => set('accepting_orders', next)}
                 hint="Off makes checkout answer 409 ORDERS_CLOSED. Use it when the printer is down."
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-line bg-panel p-4">
+            <h2 className="mb-1 font-mono text-2xs font-bold uppercase tracking-[0.12em] text-muted">
+              Costing
+            </h2>
+            <p className="mb-4 text-sm text-muted">
+              Used only in the admin product form to work out what a print costs you. Customers
+              never see these. The electricity rate is the price of one unit (kWh) in rupees.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <PaiseField
+                id="s-electricityRupees"
+                label="Electricity rate per kWh"
+                placeholder="8"
+                value={form.electricityRupees}
+                error={errors.electricityRupees}
+                onChange={(next) => set('electricityRupees', next)}
+              />
+              <Input
+                id="s-printer_power_watts"
+                label="Printer power (watts)"
+                inputMode="numeric"
+                hint="Average draw while printing. 120 is typical."
+                value={form.printer_power_watts}
+                error={errors.printer_power_watts}
+                onChange={(e) => set('printer_power_watts', e.target.value)}
               />
             </div>
           </div>

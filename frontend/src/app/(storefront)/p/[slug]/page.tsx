@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getProduct, getProducts } from '@/lib/api-client';
 import { EmptyState, ProductGrid, ProductMedia } from '@/components/storefront';
+import { ColourProvider, ProductHero } from '@/components/storefront/ColourSelection';
 import { ProductPurchase } from '@/components/storefront/ProductPurchase';
 import { formatLayerHeight, formatPrintTime, leadTimeLabel } from '@/lib/specs';
 import type { Product } from '@/types';
@@ -95,73 +96,74 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
           ) : null}
         </nav>
 
-        <div className="mt-6 grid gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
-          <div>
-            <ProductMedia
-              media={hero}
-              fallbackAlt={product.name}
-              priority
-              sizes="(min-width: 1024px) 640px, 100vw"
-            />
-            {rest.length > 0 ? (
-              <ul className="mt-3 grid grid-cols-4 gap-3">
-                {rest.map((item) => (
-                  <li key={item.id}>
-                    <ProductMedia
-                      media={item}
-                      fallbackAlt={product.name}
-                      sizes="(min-width: 1024px) 150px, 25vw"
-                    />
+        <ColourProvider variants={product.variants}>
+          <div className="mt-6 grid gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
+            <div>
+              <ProductHero
+                product={product}
+                fallback={hero}
+                sizes="(min-width: 1024px) 640px, 100vw"
+              />
+              {rest.length > 0 ? (
+                <ul className="mt-3 grid grid-cols-4 gap-3">
+                  {rest.map((item) => (
+                    <li key={item.id}>
+                      <ProductMedia
+                        media={item}
+                        fallbackAlt={product.name}
+                        sizes="(min-width: 1024px) 150px, 25vw"
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+
+            <div>
+              <h1 className="text-3xl font-bold leading-tight text-bone md:text-4xl">
+                {product.name}
+              </h1>
+
+              {product.description ? (
+                <p className="mt-4 max-w-[60ch] text-base text-muted">{product.description}</p>
+              ) : null}
+
+              <ul className="mt-6 flex flex-wrap gap-2">
+                {chips(product).map((chip) => (
+                  <li
+                    key={chip}
+                    className="rounded border border-line px-3 py-[7px] font-mono text-2xs uppercase tracking-[0.1em] text-dim"
+                  >
+                    {chip}
                   </li>
                 ))}
               </ul>
-            ) : null}
-          </div>
 
-          <div>
-            <h1 className="text-3xl font-bold leading-tight text-bone md:text-4xl">
-              {product.name}
-            </h1>
+              <div className="mt-7">
+                <ProductPurchase product={product} />
+              </div>
 
-            {product.description ? (
-              <p className="mt-4 max-w-[60ch] text-base text-muted">{product.description}</p>
-            ) : null}
-
-            <ul className="mt-6 flex flex-wrap gap-2">
-              {chips(product).map((chip) => (
-                <li
-                  key={chip}
-                  className="rounded border border-line px-3 py-[7px] font-mono text-2xs uppercase tracking-[0.1em] text-dim"
-                >
-                  {chip}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-7">
-              <ProductPurchase product={product} />
+              <details className="mt-7 border-t border-line pt-5">
+                <summary className="cursor-pointer font-mono text-2xs font-bold uppercase tracking-[0.14em] text-muted marker:content-none">
+                  More details
+                </summary>
+                <dl className="mt-4 overflow-hidden rounded border border-line">
+                  {specRows(product).map(([label, value], index) => (
+                    <div
+                      key={label}
+                      className={`flex items-center justify-between gap-4 px-4 py-3 ${
+                        index % 2 === 0 ? 'bg-panel' : 'bg-band'
+                      }`}
+                    >
+                      <dt className="font-mono text-2xs uppercase text-dim">{label}</dt>
+                      <dd className="font-mono text-sm text-bone">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
             </div>
-
-            <details className="mt-7 border-t border-line pt-5">
-              <summary className="cursor-pointer font-mono text-2xs font-bold uppercase tracking-[0.14em] text-muted marker:content-none">
-                More details
-              </summary>
-              <dl className="mt-4 overflow-hidden rounded border border-line">
-                {specRows(product).map(([label, value], index) => (
-                  <div
-                    key={label}
-                    className={`flex items-center justify-between gap-4 px-4 py-3 ${
-                      index % 2 === 0 ? 'bg-panel' : 'bg-band'
-                    }`}
-                  >
-                    <dt className="font-mono text-2xs uppercase text-dim">{label}</dt>
-                    <dd className="font-mono text-sm text-bone">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
           </div>
-        </div>
+        </ColourProvider>
       </div>
 
       {related.length > 0 ? (

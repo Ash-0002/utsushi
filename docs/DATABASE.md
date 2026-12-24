@@ -201,6 +201,12 @@ colour that costs more does not need a second product.
 `is_available=false` renders the swatch greyed out rather than hiding it — the
 design calls for "slate is out of filament, back next week".
 
+Migration 0012 adds `image_url` (nullable, the one picture shown when the colour
+is picked) and `filament_price_per_kg_paise` (nullable, overrides the product's
+filament price for this colour). `products` gains `extra_cost_paise` (default 0)
+and `filament_price_per_kg_paise`. The filament and extra-cost columns are
+admin-only costing inputs and are never in a public response.
+
 ### `product_media`
 
 | Column | Notes |
@@ -221,6 +227,8 @@ No `user_id`. Guest checkout only.
 | `payment_method` | `upi_manual` \| `razorpay` \| `cod` |
 | `channel` | `whatsapp` \| `web` — which checkout produced it. Tells us when to switch phases |
 | `subtotal_paise`, `shipping_paise`, `total_paise` | all integers; `total = subtotal + shipping` is asserted in the service |
+| `source` | Where the order came from (migration 0011): `website`, `instagram`, or any tag the owner types. 1-30 chars, lowercase letters, digits, spaces, hyphens. Separate from `channel`. Backfilled from `channel` |
+| `related_order_id`, `relation_kind` | A return, replacement or issue linked to the order it is about (`return` \| `replacement` \| `issue`). Both set or both null; never itself. An order that has linked orders cannot be deleted until they are unlinked |
 
 ### `order_items`
 
@@ -228,6 +236,9 @@ Snapshot columns (`product_name_snapshot`, `colour_snapshot`,
 `unit_price_paise`) are copied at order time. A price change next month must not
 rewrite last month's invoice. `product_id` is kept as a nullable FK for
 reporting; the order renders from the snapshot.
+
+`is_done` (migration 0011) is the production checklist tick for one line. It
+never changes the order's status.
 
 ### `order_events`
 
@@ -293,6 +304,7 @@ backend/migrations/
   0004_orders.up.sql            / .down.sql
   0005_quotes_and_settings.up.sql / .down.sql
   0006_seed_settings.up.sql     / .down.sql
+  0011_order_workflow.up.sql    / .down.sql
 ```
 
 Applied by `go run ./cmd/migrate up`. The runner keeps a `schema_migrations`

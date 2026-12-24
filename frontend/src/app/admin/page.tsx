@@ -54,7 +54,7 @@ export default function AdminDashboardPage() {
     };
   }, [attempt]);
 
-  const counts: Partial<Record<OrderStatus, number>> = data?.orderCounts ?? {};
+  const counts: Partial<Record<OrderStatus, number>> = data?.ordersByStatus ?? {};
   const worklist = data?.oldestUnfulfilled ?? [];
 
   return (
@@ -83,13 +83,13 @@ export default function AdminDashboardPage() {
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile
               label="Revenue today"
-              value={formatPaise(data.revenue?.todayPaise ?? 0)}
+              value={formatPaise(data.revenueTodayPaise ?? 0)}
               note="paid orders"
               emphasis
             />
             <StatTile
               label="Revenue this week"
-              value={formatPaise(data.revenue?.weekPaise ?? 0)}
+              value={formatPaise(data.revenueThisWeekPaise ?? 0)}
               note="paid orders"
             />
             <StatTile
@@ -100,7 +100,7 @@ export default function AdminDashboardPage() {
             />
             <StatTile
               label="New quotes"
-              value={String(data.newQuotes ?? 0)}
+              value={String(data.newQuoteCount ?? 0)}
               note="awaiting a price"
               href="/admin/quotes"
             />
@@ -119,6 +119,30 @@ export default function AdminDashboardPage() {
                 </div>
               ))}
             </dl>
+          </Panel>
+
+          <Panel
+            title="Orders by source"
+            description="Last 30 days, cancelled orders left out."
+          >
+            {data.ordersBySource && data.ordersBySource.length > 0 ? (
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                {data.ordersBySource.map((entry) => (
+                  <div key={entry.source} className="rounded border border-line bg-panel-2 px-3 py-2">
+                    <dt className="truncate font-mono text-2xs font-bold uppercase tracking-[0.1em] text-dim">
+                      {entry.source}
+                    </dt>
+                    <dd className="mt-1 font-mono text-xl font-bold tabular-nums text-bone">
+                      {entry.count}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="font-mono text-xs uppercase tracking-[0.1em] text-dim">
+                No orders in the last 30 days.
+              </p>
+            )}
           </Panel>
 
           <Panel
@@ -167,11 +191,11 @@ export default function AdminDashboardPage() {
             )}
           </Panel>
 
-          {data.lowAvailabilityVariants && data.lowAvailabilityVariants.length > 0 ? (
+          {data.lowAvailability && data.lowAvailability.length > 0 ? (
             <Panel title="Colours marked unavailable" description="Fix or hide these.">
               <ul className="flex flex-wrap gap-2">
-                {data.lowAvailabilityVariants.map((variant) => (
-                  <li key={variant.variantId}>
+                {data.lowAvailability.map((variant) => (
+                  <li key={`${variant.productId}-${variant.colourName}`}>
                     <Link
                       href={`/admin/products/${variant.productId}`}
                       className="flex items-center gap-2 rounded border border-line px-3 py-2 font-mono text-xs text-muted transition-colors hover:border-accent hover:text-bone"

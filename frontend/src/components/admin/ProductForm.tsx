@@ -12,11 +12,13 @@
 
 'use client';
 
+import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Input, Select } from '@/components/ui';
+import { Badge, Button, Input, Select } from '@/components/ui';
 import { ImageUploadButton } from './ImageUploadButton';
-import { formatPaise } from '@/lib/money';
-import { listCategories } from '@/lib/admin-api';
+import { formatPaise, percentOff } from '@/lib/money';
+import { productCost } from '@/lib/costing';
+import { getSettings, listCategories } from '@/lib/admin-api';
 import type { AdminProduct, MediaWrite, ProductWrite, VariantWrite } from '@/types/admin';
 import type { ApiErrorBody, Category, Material, MediaKind, ProductStatus } from '@/types';
 import { Notice, Panel } from './Chrome';
@@ -26,7 +28,6 @@ import { formatMinutes, slugify } from './order-state';
 
 const MATERIALS: readonly Material[] = ['PLA+', 'PETG', 'TPU'];
 const STATUSES: readonly ProductStatus[] = ['draft', 'active', 'archived'];
-const MEDIA_KINDS: readonly MediaKind[] = ['plain', 'in_use', 'in_hand', 'scale', 'macro'];
 
 interface VariantRow {
   key: string;
@@ -35,6 +36,10 @@ interface VariantRow {
   colourHex: string;
   deltaRupees: string;
   isAvailable: boolean;
+  /** The one picture shown when a customer picks this colour. */
+  imageUrl: string;
+  /** This colour's filament price per kg, in rupees. Blank uses the product's. */
+  filamentRupees: string;
 }
 
 interface MediaRow {
@@ -42,7 +47,8 @@ interface MediaRow {
   id?: string;
   url: string;
   alt: string;
-  kind: MediaKind;
+  /** Not editable any more; kept so saving does not reset an old image's kind. */
+  kind?: MediaKind;
   /** Set by an upload; kept from the server for images that already exist. */
   width?: number;
   height?: number;
@@ -65,6 +71,8 @@ interface FormState {
   isMadeToOrder: boolean;
   status: ProductStatus;
   position: string;
+  extraCostRupees: string;
+  filamentRupees: string;
   variants: VariantRow[];
   media: MediaRow[];
 }
@@ -82,11 +90,13 @@ function emptyVariant(): VariantRow {
     colourHex: '#E8E8E3',
     deltaRupees: '0',
     isAvailable: true,
+    imageUrl: '',
+    filamentRupees: '',
   };
 }
 
 function emptyMedia(): MediaRow {
-  return { key: nextKey('m'), url: '', alt: '', kind: 'plain' };
+  return { key: nextKey('m'), url: '', alt: '' };
 }
 
 function blankForm(): FormState {
@@ -107,6 +117,8 @@ function blankForm(): FormState {
     isMadeToOrder: true,
     status: 'draft',
     position: '0',
+    extraCostRupees: '',
+    filamentRupees: '',
     variants: [emptyVariant()],
     media: [],
   };
@@ -130,6 +142,8 @@ function fromProduct(product: AdminProduct): FormState {
     isMadeToOrder: product.isMadeToOrder,
     status: product.status,
     position: String(product.position ?? 0),
+    extraCostRupees: product.extraCostPaise ? paiseToRupeeInput(product.extraCostPaise) : '',
+    filamentRupees: paiseToRupeeInput(product.filamentPricePerKgPaise),
     variants:
       product.variants.length > 0
         ? product.variants.map((variant) => ({
@@ -139,6 +153,8 @@ function fromProduct(product: AdminProduct): FormState {
             colourHex: variant.colourHex,
             deltaRupees: paiseToRupeeInput(variant.priceDeltaPaise ?? 0),
             isAvailable: variant.isAvailable,
+            imageUrl: variant.imageUrl ?? '',
+            filamentRupees: paiseToRupeeInput(variant.filamentPricePerKgPaise),
           }))
         : [emptyVariant()],
     media: (product.media ?? []).map((media) => ({
@@ -190,6 +206,10 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [categoryError, setCategoryError] = useState<ApiErrorBody | null>(null);
 
+  /* Shop-wide costing inputs. Null until loaded, or when the owner has not set them. */
+  const [rate, setRate] = useState<number | null>(null);
+  const [watts, setWatts] = useState(120);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -197,6 +217,21 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
       if (cancelled) return;
       if (result.ok) setCategories(result.data);
       else setCategoryError(result.error);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await getSettings();
+      if (cancelled || !result.ok) return;
+      const r = Number.parseInt(result.data.electricity_rate_per_kwh_paise ?? '', 10);
+      const w = Number.parseInt(result.data.printer_power_watts ?? '', 10);
+      setRate(Number.isFinite(r) ? r : null);
+      if (Number.isFinite(w)) setWatts(w);
     })();
     return () => {
       cancelled = true;
@@ -233,6 +268,57 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
     return minutes === null ? 'Whole minutes.' : `${formatMinutes(minutes)} on the plate.`;
   }, [form.printTimeMinutes]);
 
+  /** One row per colour (or a single row without colours): cost, price, profit. */
+  const costRows = useMemo(() => {
+    const price = rupeesToPaise(form.priceRupees);
+    const weight = toInt(form.weightG);
+    const minutes = toInt(form.printTimeMinutes);
+    const productKg = rupeesToPaise(form.filamentRupees);
+    const extra = rupeesToPaise(form.extraCostRupees) ?? 0;
+    const colours = form.variants.filter((v) => v.colourName.trim() !== '');
+    const rows = colours.length > 0 ? colours : [null];
+
+    return rows.map((variant) => {
+      const selling = price === null ? null : price + (variant ? (rupeesToPaise(variant.deltaRupees) ?? 0) : 0);
+      const own = variant ? rupeesToPaise(variant.filamentRupees) : null;
+      const cost =
+        weight === null || minutes === null
+          ? { costPaise: null, missing: ['weight and print time'] }
+          : productCost({
+              weightG: weight,
+              printTimeMinutes: minutes,
+              filamentPricePerKgPaise: own ?? productKg,
+              ratePerKwhPaise: rate,
+              printerWatts: watts,
+              extraCostPaise: extra,
+            });
+      const profit = selling !== null && cost.costPaise !== null ? selling - cost.costPaise : null;
+      const margin =
+        profit !== null && selling !== null && selling > 0
+          ? Math.round((profit * 100) / selling)
+          : null;
+      return {
+        key: variant?.key ?? 'single',
+        name: variant ? variant.colourName.trim() : 'Price',
+        selling,
+        cost: cost.costPaise,
+        missing: cost.missing,
+        profit,
+        margin,
+      };
+    });
+  }, [form, rate, watts]);
+
+  const costHint = useMemo(() => {
+    const missing = new Set(costRows.flatMap((row) => row.missing));
+    return missing.size === 0 ? null : `To see the cost, fill in: ${[...missing].join(', ')}.`;
+  }, [costRows]);
+
+  const discount = percentOff(
+    rupeesToPaise(form.priceRupees) ?? 0,
+    rupeesToPaise(form.compareAtRupees),
+  );
+
   function validate(): Record<string, string> {
     const found: Record<string, string> = {};
     if (form.name.trim().length < 2) found.name = 'At least two characters.';
@@ -251,6 +337,16 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
     if (form.compareAtRupees.trim() !== '' && rupeesToPaise(form.compareAtRupees) === null) {
       found.compareAtRupees = 'Rupees, or leave it blank.';
     }
+    const compareAt = rupeesToPaise(form.compareAtRupees);
+    if (compareAt !== null && price !== null && compareAt <= price) {
+      found.compareAtRupees = 'Must be higher than the price, or leave it blank.';
+    }
+    for (const key of ['extraCostRupees', 'filamentRupees'] as const) {
+      const paise = rupeesToPaise(form[key]);
+      if (form[key].trim() !== '' && (paise === null || paise < 0)) {
+        found[key] = 'Rupees, or leave it blank.';
+      }
+    }
     if (toInt(form.leadTimeDays) === null) found.leadTimeDays = 'Whole days.';
     if (toInt(form.position) === null) found.position = 'A whole number.';
 
@@ -260,6 +356,10 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
       if (variant.colourName.trim() === '') continue;
       if (!/^#[0-9a-fA-F]{6}$/.test(variant.colourHex.trim())) {
         found.variants = 'Every colour needs a six-digit hex, like #E8E8E3.';
+      }
+      const own = rupeesToPaise(variant.filamentRupees);
+      if (variant.filamentRupees.trim() !== '' && (own === null || own < 0)) {
+        found.variants = 'A colour filament price must be in rupees, or blank.';
       }
     }
     for (const row of form.media) {
@@ -300,6 +400,9 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
         priceDeltaPaise: rupeesToPaise(variant.deltaRupees) ?? 0,
         isAvailable: variant.isAvailable,
         position: index,
+        ...(variant.imageUrl.trim() !== '' ? { imageUrl: variant.imageUrl.trim() } : {}),
+        filamentPricePerKgPaise:
+          variant.filamentRupees.trim() === '' ? null : rupeesToPaise(variant.filamentRupees),
       }));
 
     const media: MediaWrite[] = form.media
@@ -308,7 +411,7 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
         ...(row.id ? { id: row.id } : {}),
         url: row.url.trim(),
         alt: row.alt.trim(),
-        kind: row.kind,
+        ...(row.kind ? { kind: row.kind } : {}),
         ...(row.width ? { width: row.width } : {}),
         ...(row.height ? { height: row.height } : {}),
         position: index,
@@ -331,6 +434,9 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
       isMadeToOrder: form.isMadeToOrder,
       status: form.status,
       position: toInt(form.position) ?? 0,
+      extraCostPaise: rupeesToPaise(form.extraCostRupees) ?? 0,
+      filamentPricePerKgPaise:
+        form.filamentRupees.trim() === '' ? null : rupeesToPaise(form.filamentRupees),
       variants,
       media,
     };
@@ -502,6 +608,94 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
             hint="Printed after the order, not held in stock."
           />
         </div>
+
+        <div className="mt-6 border-t border-line pt-4">
+          <h3 className="font-mono text-2xs font-bold uppercase tracking-[0.12em] text-muted">
+            Costing
+          </h3>
+          <p className="mt-1 text-sm text-muted">
+            Only you see this. Cost is filament plus electricity plus the extra cost. Saving never
+            needs it.
+          </p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <PaiseField
+              id="p-filamentRupees"
+              label="Filament price per kg (₹)"
+              placeholder="1200"
+              value={form.filamentRupees}
+              error={errors.filamentRupees}
+              onChange={(next) => set('filamentRupees', next)}
+            />
+            <PaiseField
+              id="p-extraCostRupees"
+              label="Extra cost per piece (₹)"
+              placeholder="0"
+              value={form.extraCostRupees}
+              error={errors.extraCostRupees}
+              onChange={(next) => set('extraCostRupees', next)}
+            />
+          </div>
+          <p className="mt-2 font-mono text-xs text-dim">
+            Extra cost covers packaging, supports and anything else per piece. A colour can have its
+            own filament price below.
+          </p>
+          {costHint ? (
+            <p role="status" className="mt-3 text-sm text-muted">
+              {costHint}
+            </p>
+          ) : null}
+          <div className="mt-3 overflow-x-auto rounded border border-line">
+            <table className="w-full border-collapse text-left">
+              <caption className="sr-only">Cost, price and profit for each colour</caption>
+              <thead>
+                <tr className="border-b border-line">
+                  {['Colour', 'Cost price', 'Selling price', 'Profit', 'Margin'].map((heading) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      className="px-3 py-2 font-mono text-2xs font-bold uppercase tracking-[0.1em] text-dim"
+                    >
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {costRows.map((row) => (
+                  <tr key={row.key} className="border-b border-line last:border-b-0">
+                    <th scope="row" className="px-3 py-2 text-sm font-normal text-bone">
+                      {row.name}
+                    </th>
+                    <td className="px-3 py-2 font-mono text-sm tabular-nums">
+                      {row.cost === null ? '—' : formatPaise(row.cost)}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-sm tabular-nums">
+                      {row.selling === null ? '—' : formatPaise(row.selling)}
+                    </td>
+                    <td
+                      className={`px-3 py-2 font-mono text-sm tabular-nums ${
+                        row.profit !== null && row.profit < 0 ? 'font-bold text-second' : ''
+                      }`}
+                    >
+                      {row.profit === null
+                        ? '—'
+                        : row.profit < 0
+                          ? `Loss ${formatPaise(-row.profit)}`
+                          : formatPaise(row.profit)}
+                    </td>
+                    <td
+                      className={`px-3 py-2 font-mono text-sm tabular-nums ${
+                        row.profit !== null && row.profit < 0 ? 'font-bold text-second' : ''
+                      }`}
+                    >
+                      {row.margin === null ? '—' : `${row.margin}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </Panel>
 
       <Panel title="Price" description="Typed in rupees, stored in paise.">
@@ -522,6 +716,11 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
             onChange={(next) => set('compareAtRupees', next)}
           />
         </div>
+        {discount ? (
+          <p className="mt-3">
+            <Badge tone="accent">{discount}% off</Badge>
+          </p>
+        ) : null}
       </Panel>
 
       <Panel
@@ -575,7 +774,7 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
                 />
                 <PaiseField
                   id={`p-variant-delta-${variant.key}`}
-                  label="Price delta"
+                  label="Extra price for this colour (₹)"
                   placeholder="0"
                   value={variant.deltaRupees}
                   onChange={(next) =>
@@ -593,6 +792,70 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
                     className="h-10 w-10 rounded border border-line-2"
                     style={{ backgroundColor: variant.colourHex }}
                   />
+                </div>
+              </div>
+              <p className="mt-2 font-mono text-xs text-dim">
+                Added to the base price. Can be 0. Customers see base price plus this when they
+                pick the colour.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr]">
+                <PaiseField
+                  id={`p-variant-filament-${variant.key}`}
+                  label="Filament price per kg (₹)"
+                  placeholder={form.filamentRupees || 'Same as product'}
+                  value={variant.filamentRupees}
+                  onChange={(next) =>
+                    set(
+                      'variants',
+                      form.variants.map((row) =>
+                        row.key === variant.key ? { ...row, filamentRupees: next } : row,
+                      ),
+                    )
+                  }
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  {variant.imageUrl ? (
+                    <Image
+                      src={variant.imageUrl}
+                      alt={`${variant.colourName.trim() || 'Colour'} image`}
+                      width={64}
+                      height={64}
+                      unoptimized
+                      className="h-16 w-16 rounded border border-line-2 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-16 w-16 items-center justify-center rounded border border-dashed border-line-2 text-center font-mono text-2xs text-dim">
+                      No image
+                    </span>
+                  )}
+                  <div className="flex flex-col gap-2">
+                    <ImageUploadButton
+                      label={variant.imageUrl ? 'Replace colour image' : 'Upload colour image'}
+                      onUploaded={(img) =>
+                        set(
+                          'variants',
+                          form.variants.map((row) =>
+                            row.key === variant.key ? { ...row, imageUrl: img.url } : row,
+                          ),
+                        )
+                      }
+                    />
+                    {variant.imageUrl ? (
+                      <Button
+                        variant="quiet"
+                        onClick={() =>
+                          set(
+                            'variants',
+                            form.variants.map((row) =>
+                              row.key === variant.key ? { ...row, imageUrl: '' } : row,
+                            ),
+                          )
+                        }
+                      >
+                        Remove colour image
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -629,7 +892,7 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
 
       <Panel
         title="Media"
-        description="Four photos per object beats four more objects: plain, in use, in hand, scale."
+        description="Four photos per object beats four more objects: plain, in use, in hand, scale. Colour pictures are added on each colour above."
         actions={
           <Button variant="ghost" onClick={() => set('media', [...form.media, emptyMedia()])}>
             Add image
@@ -645,7 +908,7 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
           <ul className="flex flex-col gap-4">
             {form.media.map((row, index) => (
               <li key={row.key} className="rounded border border-line bg-panel-2 p-3">
-                <div className="grid gap-3 sm:grid-cols-[2fr_2fr_1fr]">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <Input
                     id={`p-media-url-${row.key}`}
                     label={`Image ${index + 1} URL`}
@@ -669,19 +932,6 @@ export function ProductForm({ product, submitLabel, onSubmit, extraActions }: Pr
                       set(
                         'media',
                         form.media.map((m) => (m.key === row.key ? { ...m, alt: value } : m)),
-                      );
-                    }}
-                  />
-                  <Select
-                    id={`p-media-kind-${row.key}`}
-                    label="Kind"
-                    value={row.kind}
-                    options={MEDIA_KINDS.map((kind) => ({ value: kind, label: kind }))}
-                    onChange={(e) => {
-                      const value = e.target.value as MediaKind;
-                      set(
-                        'media',
-                        form.media.map((m) => (m.key === row.key ? { ...m, kind: value } : m)),
                       );
                     }}
                   />

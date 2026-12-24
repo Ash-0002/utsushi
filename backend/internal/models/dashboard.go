@@ -11,6 +11,14 @@ type Dashboard struct {
 	NewQuoteCount        int            `json:"newQuoteCount"`
 	OldestUnfulfilled    []QueuedOrder  `json:"oldestUnfulfilled"`
 	LowAvailability      []LowStockItem `json:"lowAvailability"`
+	// OrdersBySource counts the last 30 days of orders per source tag.
+	OrdersBySource []SourceCount `json:"ordersBySource"`
+}
+
+// SourceCount is how many orders carry one source tag.
+type SourceCount struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
 }
 
 // QueuedOrder is the work-queue row: enough to decide what to print next,

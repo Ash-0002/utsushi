@@ -39,28 +39,46 @@ export interface LoginBody {
 
 /* -------------------------------------------------------------- dashboard */
 
-export interface DashboardRevenue {
-  todayPaise: number;
-  weekPaise: number;
-}
-
+/** A colour the owner marked unavailable. */
 export interface LowAvailabilityVariant {
   productId: string;
   productName: string;
-  variantId: string;
+  productSlug: string;
   colourName: string;
   colourHex: string;
 }
 
-/** GET /admin/dashboard */
+/** One row of the dashboard's work queue (phone is masked to the last four digits). */
+export interface DashboardQueuedOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  phoneLast4: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  totalPaise: number;
+  itemCount: number;
+  createdAt: string;
+}
+
+/** GET /admin/dashboard. Field names match backend/internal/models/dashboard.go. */
 export interface AdminDashboard {
   /** Keyed by order status. A status with no orders may be absent. */
-  orderCounts: Partial<Record<OrderStatus, number>>;
-  revenue: DashboardRevenue;
-  newQuotes: number;
+  ordersByStatus: Partial<Record<OrderStatus, number>>;
+  revenueTodayPaise: number;
+  revenueThisWeekPaise: number;
+  newQuoteCount: number;
   /** The five oldest orders that are not shipped, delivered or cancelled. */
-  oldestUnfulfilled: AdminOrderListItem[];
-  lowAvailabilityVariants?: LowAvailabilityVariant[];
+  oldestUnfulfilled: DashboardQueuedOrder[];
+  lowAvailability?: LowAvailabilityVariant[];
+  /** Orders per source tag over the last 30 days, busiest first. */
+  ordersBySource?: SourceCount[];
+}
+
+/** One source tag and how many orders carry it. */
+export interface SourceCount {
+  source: string;
+  count: number;
 }
 
 /* ----------------------------------------------------------------- orders */
@@ -81,6 +99,27 @@ export interface AdminOrderListItem {
   paymentStatus: PaymentStatus;
   dispatchBy?: string | null;
   createdAt: string;
+  /** Where the order came from: website, instagram, or a tag the owner typed. */
+  source?: string;
+  /** Production checklist: lines ticked off, and lines in total. */
+  itemsDone?: number;
+  itemsTotal?: number;
+}
+
+/** A short reference to a linked return or replacement order. */
+export interface OrderLink {
+  id: string;
+  orderNumber: string;
+  kind: OrderRelationKind;
+  /** Only on `linkedOrders`. */
+  status?: OrderStatus;
+}
+
+export type OrderRelationKind = 'return' | 'replacement' | 'issue';
+
+/** An order line as the admin sees it, with its production tick. */
+export interface AdminOrderItem extends OrderItem {
+  isDone?: boolean;
 }
 
 /** GET /admin/orders/:id — items, events and the full address. */
@@ -95,9 +134,13 @@ export interface AdminOrderDetail extends AdminOrderListItem {
   channel?: string;
   customerNote?: string | null;
   adminNote?: string | null;
-  items: OrderItem[];
+  items: AdminOrderItem[];
   events: OrderEvent[];
   updatedAt?: string;
+  /** The order this one is a return or replacement for. */
+  relatedOrder?: OrderLink;
+  /** Orders that are returns or replacements for this one. */
+  linkedOrders?: OrderLink[];
 }
 
 /**
@@ -121,6 +164,7 @@ export interface AdminOrderEnvelope {
 export interface OrderListQuery {
   status?: OrderStatus | '';
   paymentStatus?: PaymentStatus | '';
+  source?: string;
   /** Order number or phone. */
   q?: string;
   page?: number;
@@ -133,6 +177,42 @@ export interface StatusChangeBody {
   note?: string;
 }
 
+/** One line of an order entered by hand: a catalogue line or a custom one. */
+export interface ManualOrderLineWrite {
+  /** Catalogue line. The server prices it; no amount is sent. */
+  productId?: string;
+  variantId?: string;
+  /** Catalogue line at zero, for a replacement. */
+  noCharge?: boolean;
+  /** Custom line. */
+  name?: string;
+  unitPricePaise?: number;
+  quantity: number;
+}
+
+/** POST /admin/orders — an order the owner enters by hand. */
+export interface ManualOrderWrite {
+  customer: {
+    name: string;
+    phone: string;
+    email?: string;
+    addressLine1: string;
+    addressLine2?: string;
+    city: string;
+    state: string;
+    pincode: string;
+  };
+  items: ManualOrderLineWrite[];
+  source: string;
+  shippingPaise: number;
+  paymentStatus: 'pending' | 'paid';
+  paymentRef?: string;
+  adminNote?: string;
+  customerNote?: string;
+  relatedOrderId?: string;
+  relationKind?: OrderRelationKind;
+}
+
 /** PATCH /admin/orders/:id/payment */
 export interface PaymentChangeBody {
   paymentStatus: PaymentStatus;
@@ -142,8 +222,17 @@ export interface PaymentChangeBody {
 /* --------------------------------------------------------------- products */
 
 /** GET /admin/products[/:id] — the catalogue record, soft-deletes included. */
+export interface AdminVariant extends Variant {
+  /** Admin only. Overrides the product's filament price for this colour. */
+  filamentPricePerKgPaise?: number | null;
+}
+
 export interface AdminProduct extends Product {
   deletedAt?: string | null;
+  /** Admin-only costing inputs. The public API never carries these. */
+  extraCostPaise?: number;
+  filamentPricePerKgPaise?: number | null;
+  variants: AdminVariant[];
 }
 
 export interface ProductListQuery {
@@ -160,13 +249,15 @@ export interface VariantWrite {
   priceDeltaPaise: number;
   isAvailable: boolean;
   position: number;
+  imageUrl?: string;
+  filamentPricePerKgPaise?: number | null;
 }
 
 export interface MediaWrite {
   id?: string;
   url: string;
   alt: string;
-  kind: MediaKind;
+  kind?: MediaKind;
   width?: number;
   height?: number;
   position: number;
@@ -194,6 +285,8 @@ export interface ProductWrite {
   isMadeToOrder: boolean;
   status: ProductStatus;
   position: number;
+  extraCostPaise: number;
+  filamentPricePerKgPaise: number | null;
   variants: VariantWrite[];
   media: MediaWrite[];
 }
@@ -220,6 +313,8 @@ export const SETTING_KEYS = [
   'dispatch_days_max',
   'shop_announcement',
   'accepting_orders',
+  'electricity_rate_per_kwh_paise',
+  'printer_power_watts',
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];

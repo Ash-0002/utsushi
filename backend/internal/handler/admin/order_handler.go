@@ -30,6 +30,7 @@ func (h *OrderHandler) List(c *gin.Context) {
 	list, err := h.svc.List(c.Request.Context(), models.OrderFilter{
 		Status:        strings.TrimSpace(c.Query("status")),
 		PaymentStatus: strings.TrimSpace(c.Query("paymentStatus")),
+		Source:        strings.TrimSpace(c.Query("source")),
 		Query:         strings.TrimSpace(c.Query("q")),
 		Page:          page,
 		Limit:         limit,
@@ -162,6 +163,124 @@ func (h *OrderHandler) Note(c *gin.Context) {
 	order, err := h.svc.SetAdminNote(c.Request.Context(), id, req.Note)
 	if err != nil {
 		h.fail(c, "set order note", err)
+		return
+	}
+	response.OK(c, orderEnvelope(order))
+}
+
+type manualOrderRequest struct {
+	Customer struct {
+		Name         string `json:"name"`
+		Phone        string `json:"phone"`
+		Email        string `json:"email"`
+		AddressLine1 string `json:"addressLine1"`
+		AddressLine2 string `json:"addressLine2"`
+		City         string `json:"city"`
+		State        string `json:"state"`
+		Pincode      string `json:"pincode"`
+	} `json:"customer"`
+	Items []struct {
+		ProductID      string `json:"productId"`
+		VariantID      string `json:"variantId"`
+		NoCharge       bool   `json:"noCharge"`
+		Name           string `json:"name"`
+		UnitPricePaise int    `json:"unitPricePaise"`
+		Quantity       int    `json:"quantity"`
+	} `json:"items"`
+	Source         string `json:"source"`
+	ShippingPaise  int    `json:"shippingPaise"`
+	PaymentStatus  string `json:"paymentStatus"`
+	PaymentRef     string `json:"paymentRef"`
+	AdminNote      string `json:"adminNote"`
+	CustomerNote   string `json:"customerNote"`
+	RelatedOrderID string `json:"relatedOrderId"`
+	RelationKind   string `json:"relationKind"`
+}
+
+// Create saves an order the owner typed in. It answers 201 with the same
+// envelope as the other order endpoints.
+func (h *OrderHandler) Create(c *gin.Context) {
+	var req manualOrderRequest
+	if _, ok := patchBody(c, &req); !ok {
+		return
+	}
+
+	in := models.ManualOrder{
+		Name:           req.Customer.Name,
+		Phone:          req.Customer.Phone,
+		Email:          req.Customer.Email,
+		AddressLine1:   req.Customer.AddressLine1,
+		AddressLine2:   req.Customer.AddressLine2,
+		City:           req.Customer.City,
+		State:          req.Customer.State,
+		Pincode:        req.Customer.Pincode,
+		Source:         req.Source,
+		ShippingPaise:  req.ShippingPaise,
+		PaymentStatus:  req.PaymentStatus,
+		PaymentRef:     req.PaymentRef,
+		AdminNote:      req.AdminNote,
+		CustomerNote:   req.CustomerNote,
+		RelatedOrderID: req.RelatedOrderID,
+		RelationKind:   req.RelationKind,
+		Lines:          make([]models.ManualOrderLine, 0, len(req.Items)),
+	}
+	for _, it := range req.Items {
+		in.Lines = append(in.Lines, models.ManualOrderLine{
+			ProductID:      it.ProductID,
+			VariantID:      it.VariantID,
+			NoCharge:       it.NoCharge,
+			Name:           it.Name,
+			UnitPricePaise: it.UnitPricePaise,
+			Quantity:       it.Quantity,
+		})
+	}
+
+	order, err := h.svc.CreateManual(c.Request.Context(), in, middleware.AdminIDOf(c))
+	if err != nil {
+		h.fail(c, "create manual order", err)
+		return
+	}
+	response.Created(c, orderEnvelope(order))
+}
+
+// Sources lists the source tags already in use, busiest first.
+func (h *OrderHandler) Sources(c *gin.Context) {
+	out, err := h.svc.Sources(c.Request.Context())
+	if err != nil {
+		h.fail(c, "list order sources", err)
+		return
+	}
+	response.OK(c, out)
+}
+
+type itemDoneRequest struct {
+	IsDone *bool `json:"isDone"`
+}
+
+// ItemDone ticks a line on or off the production checklist. A cancelled
+// order is 409, an item that is not in this order is 404.
+func (h *OrderHandler) ItemDone(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	itemID := strings.TrimSpace(c.Param("itemId"))
+	if !isUUID(itemID) {
+		response.NotFound(c, "We could not find that.")
+		return
+	}
+	var req itemDoneRequest
+	if _, ok := patchBody(c, &req); !ok {
+		return
+	}
+	if req.IsDone == nil {
+		response.ValidationFailed(c, map[string]string{"isDone": "Send true or false."})
+		return
+	}
+
+	order, err := h.svc.SetItemDone(c.Request.Context(), id, itemID, *req.IsDone)
+	if err != nil {
+		h.fail(c, "set order item done", err)
 		return
 	}
 	response.OK(c, orderEnvelope(order))

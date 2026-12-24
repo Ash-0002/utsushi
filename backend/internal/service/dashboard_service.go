@@ -24,7 +24,7 @@ func NewDashboardService(d *repository.DashboardRepo, q *repository.QuoteRepo) *
 
 // Summary builds the admin home screen with one query per widget and no
 // per-row follow-up. The queries are listed here in plain sight so the count
-// is obvious at a glance: five, every load, whatever the data holds.
+// is obvious at a glance: six, every load, whatever the data holds.
 func (s *DashboardService) Summary(ctx context.Context) (*models.Dashboard, error) {
 	byStatus, err := s.dashboard.OrdersByStatus(ctx)
 	if err != nil {
@@ -57,6 +57,11 @@ func (s *DashboardService) Summary(ctx context.Context) (*models.Dashboard, erro
 		return nil, fmt.Errorf("low availability: %w", err)
 	}
 
+	sources, err := s.dashboard.OrdersBySource(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("orders by source: %w", err)
+	}
+
 	return &models.Dashboard{
 		OrdersByStatus:       byStatus,
 		RevenueTodayPaise:    today,
@@ -64,5 +69,6 @@ func (s *DashboardService) Summary(ctx context.Context) (*models.Dashboard, erro
 		NewQuoteCount:        newQuotes,
 		OldestUnfulfilled:    queue,
 		LowAvailability:      lowStock,
+		OrdersBySource:       sources,
 	}, nil
 }

@@ -31,12 +31,14 @@ import type {
   AdminUser,
   CategoryWrite,
   LoginBody,
+  ManualOrderWrite,
   OrderListQuery,
   PaymentChangeBody,
   ProductListQuery,
   ProductWrite,
   QuoteStatus,
   QuoteWrite,
+  SourceCount,
   StatusChangeBody,
 } from '@/types/admin';
 import type { ApiErrorBody, ApiErrorEnvelope, Category, Envelope, PageMeta } from '@/types';
@@ -349,6 +351,28 @@ export function setOrderPayment(
       ...(body.paymentRef ? { paymentRef: body.paymentRef } : {}),
     },
   });
+}
+
+/** POST /admin/orders — an order the owner enters by hand. */
+export function createOrder(body: ManualOrderWrite): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>('/orders', { method: 'POST', body: body as unknown as Json });
+}
+
+/** GET /admin/orders/sources — source tags in use, busiest first. */
+export function listOrderSources(options: RequestOptions = {}): Promise<ApiResult<SourceCount[]>> {
+  return send<SourceCount[]>('/orders/sources', options);
+}
+
+/** PATCH /admin/orders/:id/items/:itemId — tick a line on or off the checklist. */
+export function setOrderItemDone(
+  orderId: string,
+  itemId: string,
+  isDone: boolean,
+): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(
+    `/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}`,
+    { method: 'PATCH', body: { isDone } },
+  );
 }
 
 export function setOrderNote(id: string, note: string): Promise<ApiResult<AdminOrderEnvelope>> {

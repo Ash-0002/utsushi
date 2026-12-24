@@ -116,15 +116,17 @@ func (r *ProductRepo) Create(ctx context.Context, in models.ProductInput) (strin
 			    (slug, category_id, name, description, material,
 			     layer_height_mm, weight_g, print_time_minutes, dimensions_mm,
 			     heat_limit_c, price_paise, compare_at_paise, lead_time_days,
-			     is_made_to_order, status, position)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			     is_made_to_order, status, position,
+			     extra_cost_paise, filament_price_per_kg_paise)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 			RETURNING id`,
 			in.Slug, in.CategoryID, in.Name, deref(in.Description, ""),
 			in.Material, in.LayerHeightMm, in.WeightG, in.PrintTimeMinutes,
 			deref(in.DimensionsMm, ""), in.HeatLimitC, in.PricePaise,
 			in.CompareAtPaise, deref(in.LeadTimeDays, 5),
 			deref(in.IsMadeToOrder, true), deref(in.Status, "draft"),
-			deref(in.Position, 0),
+			deref(in.Position, 0), deref(in.ExtraCostPaise, 0),
+			in.FilamentPricePerKgPaise,
 		).Scan(&id)
 		if err != nil {
 			return classifyWriteError(err)
@@ -168,7 +170,11 @@ func (r *ProductRepo) Update(ctx context.Context, id string, in models.ProductIn
 			    lead_time_days     = COALESCE($17::INTEGER, lead_time_days),
 			    is_made_to_order   = COALESCE($18::BOOLEAN, is_made_to_order),
 			    status             = COALESCE($19::TEXT,    status),
-			    position           = COALESCE($20::INTEGER, position)
+			    position           = COALESCE($20::INTEGER, position),
+			    extra_cost_paise   = COALESCE($21::INTEGER, extra_cost_paise),
+			    filament_price_per_kg_paise =
+			        CASE WHEN $22::BOOLEAN THEN $23::INTEGER
+			             ELSE filament_price_per_kg_paise END
 			 WHERE id = $1`,
 			id,
 			in.Slug,
@@ -179,6 +185,9 @@ func (r *ProductRepo) Update(ctx context.Context, id string, in models.ProductIn
 			in.PricePaise,
 			in.CompareAtPaise != nil || in.ClearCompareAt, in.CompareAtPaise,
 			in.LeadTimeDays, in.IsMadeToOrder, in.Status, in.Position,
+			in.ExtraCostPaise,
+			in.FilamentPricePerKgPaise != nil || in.ClearFilamentPricePerKg,
+			in.FilamentPricePerKgPaise,
 		)
 		if err != nil {
 			return classifyWriteError(err)
@@ -253,13 +262,17 @@ func replaceVariants(ctx context.Context, tx pgx.Tx, productID string, in []mode
 		if position == 0 {
 			position = i
 		}
+		var image *string
+		if u := strings.TrimSpace(v.ImageURL); u != "" {
+			image = &u
+		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO product_variants
 			    (product_id, colour_name, colour_hex, sku, price_delta_paise,
-			     is_available, position)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			     is_available, position, image_url, filament_price_per_kg_paise)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			productID, v.ColourName, v.ColourHex, sku, v.PriceDeltaPaise,
-			v.IsAvailable, position)
+			v.IsAvailable, position, image, v.FilamentPricePerKgPaise)
 		if err != nil {
 			return classifyWriteError(err)
 		}

@@ -366,6 +366,12 @@ One handler, one query per widget, no N+1.
 Every mutating call triggers an ISR revalidation ping to the frontend for the
 affected paths.
 
+Admin product responses add `extraCostPaise`, `filamentPricePerKgPaise` and a
+per-variant `filamentPricePerKgPaise` (costing, admin only; send `null` to clear
+the product's). Variants take an optional `imageUrl`, which the public product
+also returns. `compareAtPaise`, when set, must be above `pricePaise` (`422`).
+Media `kind` is optional and defaults to `plain`.
+
 ### Categories
 
 `GET` / `POST` / `PATCH` / `DELETE` at `/admin/categories[/:id]`. Delete is
@@ -375,11 +381,16 @@ refused with `409` while live products reference the category — reassign first
 
 | Method | Path | Notes |
 | ------ | ---- | ----- |
-| `GET` | `/admin/orders` | `?status=`, `?paymentStatus=`, `?q=` (order number or phone), paginated. Default sort: oldest unfulfilled first — this is the work queue |
+| `GET` | `/admin/orders` | `?status=`, `?paymentStatus=`, `?source=`, `?q=` (order number or phone), paginated. Rows carry `source`, `itemsDone`, `itemsTotal`. Default sort: oldest unfulfilled first — this is the work queue |
 | `GET` | `/admin/orders/:id` | Items, events, full address |
 | `PATCH` | `/admin/orders/:id/status` | `{to, note}`. Validates the transition against the state machine in `ARCHITECTURE.md` §6; illegal transition → `409 INVALID_TRANSITION`. Writes `order_events` in the same transaction |
 | `PATCH` | `/admin/orders/:id/payment` | `{paymentStatus, paymentRef}`. This is how a manual UPI transfer is marked paid |
 | `PATCH` | `/admin/orders/:id/note` | Admin-only note |
+| `POST` | `/admin/orders` | An order entered by hand. `{customer, items, source, shippingPaise, paymentStatus (pending\|paid), paymentRef, adminNote, customerNote, relatedOrderId, relationKind}`. An item is a catalogue line `{productId, variantId?, quantity, noCharge?}` (priced by the server) or a custom line `{name, unitPricePaise, quantity}`. `paid` needs `paymentRef`, as for the payment endpoint. Status `received`, `payment_method` `upi_manual`. Sends no owner alert. `201` with the usual order envelope |
+| `GET` | `/admin/orders/sources` | `[{source, count}]`, busiest first. Feeds the source suggestions |
+| `PATCH` | `/admin/orders/:id/items/:itemId` | `{isDone}`. Ticks a line on the production checklist. `404` if the item is not in that order, `409` if the order is cancelled. Never changes the status |
+
+The order detail also returns `relatedOrder` (`{id, orderNumber, kind}`) for a return or replacement, `linkedOrders` (`{id, orderNumber, kind, status}`) for orders pointing at this one, and `isDone` on each item. The dashboard adds `ordersBySource` (last 30 days, cancelled left out).
 
 ### Quotes
 
@@ -393,6 +404,8 @@ refused with `409` while live products reference the category — reassign first
 
 `GET /admin/settings` returns every key. `PUT /admin/settings` takes a partial
 map and upserts. Unknown keys → `422`, so a typo cannot create a dead setting.
+`electricity_rate_per_kwh_paise` (may be blank) and `printer_power_watts` are
+costing settings, admin only; `/shop-config` never returns them.
 
 ---
 

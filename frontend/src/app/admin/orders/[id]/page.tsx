@@ -15,6 +15,7 @@ import {
   DetailRow,
   ErrorPanel,
   LoadingRows,
+  OrderChecklist,
   OrderPaymentControl,
   OrderStatusControl,
   OrderStatusPill,
@@ -25,7 +26,7 @@ import {
   formatDay,
   formatWhen,
 } from '@/components/admin';
-import type { AdminOrderDetail, AdminOrderEnvelope } from '@/types/admin';
+import type { AdminOrderDetail, AdminOrderEnvelope, OrderLink } from '@/types/admin';
 import type { OrderStatus } from '@/types';
 import type { ApiErrorBody } from '@/types';
 
@@ -49,6 +50,12 @@ function transitionsFrom(data: AdminOrderEnvelope): OrderStatus[] | null {
   );
   return null;
 }
+
+const KIND_LABEL: Record<OrderLink['kind'], string> = {
+  return: 'return',
+  replacement: 'replacement',
+  issue: 'issue',
+};
 
 export default function AdminOrderDetailPage() {
   const params = useParams<{ id: string }>();
@@ -95,6 +102,21 @@ export default function AdminOrderDetailPage() {
     setAllowed(transitionsFrom(next));
   }, []);
 
+  /* Flip one line's tick. Used for the optimistic change and for its rollback,
+   * so it works on the latest order rather than a snapshot. */
+  const setItemDone = useCallback((itemId: string, done: boolean) => {
+    setOrder((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((item) =>
+              item.id === itemId ? { ...item, isDone: done } : item,
+            ),
+          }
+        : prev,
+    );
+  }, []);
+
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
@@ -120,9 +142,19 @@ export default function AdminOrderDetailPage() {
         title={order ? order.orderNumber : 'Order'}
         subtitle={order ? `Placed ${formatWhen(order.createdAt)}` : undefined}
         actions={
-          <Link href="/admin/orders" className={buttonClasses('quiet', 'md')}>
-            Back to queue
-          </Link>
+          <>
+            {order ? (
+              <Link
+                href={`/admin/orders/new?relatedTo=${encodeURIComponent(order.id)}`}
+                className={buttonClasses('ghost', 'md')}
+              >
+                Create return or replacement
+              </Link>
+            ) : null}
+            <Link href="/admin/orders" className={buttonClasses('quiet', 'md')}>
+              Back to queue
+            </Link>
+          </>
         }
       />
 
@@ -138,13 +170,28 @@ export default function AdminOrderDetailPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4">
+            {order.relatedOrder ? (
+              <Panel>
+                <p className="text-sm text-bone">
+                  This is a {KIND_LABEL[order.relatedOrder.kind] ?? order.relatedOrder.kind} for{' '}
+                  <Link
+                    href={`/admin/orders/${order.relatedOrder.id}`}
+                    className="font-mono font-bold text-accent underline-offset-4 hover:underline"
+                  >
+                    {order.relatedOrder.orderNumber}
+                  </Link>
+                  .
+                </p>
+              </Panel>
+            ) : null}
+
             <Panel title="Summary">
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <OrderStatusPill status={order.status} />
                 <PaymentStatusPill status={order.paymentStatus} />
-                {order.channel ? (
+                {order.source ? (
                   <span className="font-mono text-2xs uppercase tracking-[0.1em] text-dim">
-                    via {order.channel}
+                    from {order.source}
                   </span>
                 ) : null}
               </div>
@@ -179,29 +226,36 @@ export default function AdminOrderDetailPage() {
               ) : null}
             </Panel>
 
-            <Panel title="Items">
-              <ul className="flex flex-col gap-3">
-                {order.items.map((item, index) => (
-                  <li
-                    key={item.id ?? `${item.productName}-${index}`}
-                    className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line pb-3 last:border-b-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm text-bone">{item.productName}</p>
-                      <p className="font-mono text-2xs uppercase text-dim">
-                        {[item.material, item.colour].filter(Boolean).join(' · ') || '—'}
-                      </p>
-                    </div>
-                    <p className="font-mono text-xs tabular-nums text-muted">
-                      {item.quantity} × {formatPaise(item.unitPricePaise)}
-                    </p>
-                    <p className="font-mono text-sm tabular-nums text-bone">
-                      {formatPaise(item.lineTotalPaise)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
+            <OrderChecklist
+              order={order}
+              allowed={allowed}
+              onItemDone={setItemDone}
+              onUpdated={applyUpdate}
+            />
+
+            {order.linkedOrders && order.linkedOrders.length > 0 ? (
+              <Panel title="Linked orders" description="Returns and replacements for this order.">
+                <ul className="flex flex-col gap-2">
+                  {order.linkedOrders.map((link) => (
+                    <li
+                      key={link.id}
+                      className="flex flex-wrap items-center gap-3 rounded border border-line bg-panel-2 px-3 py-2"
+                    >
+                      <Link
+                        href={`/admin/orders/${link.id}`}
+                        className="font-mono text-sm font-bold text-accent underline-offset-4 hover:underline"
+                      >
+                        {link.orderNumber}
+                      </Link>
+                      <span className="font-mono text-2xs uppercase text-dim">
+                        {KIND_LABEL[link.kind] ?? link.kind}
+                      </span>
+                      {link.status ? <OrderStatusPill status={link.status} /> : null}
+                    </li>
+                  ))}
+                </ul>
+              </Panel>
+            ) : null}
 
             <Panel title="Customer and address">
               <DetailRow label="Name">{order.customerName}</DetailRow>

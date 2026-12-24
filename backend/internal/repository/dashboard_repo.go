@@ -125,3 +125,28 @@ func (r *DashboardRepo) LowAvailability(ctx context.Context, limit int) ([]model
 	}
 	return out, rows.Err()
 }
+
+// OrdersBySource counts the last 30 days of orders per source tag, most
+// first. Cancelled orders are left out: a junk order the owner cancelled is
+// not a sign that a channel works.
+func (r *DashboardRepo) OrdersBySource(ctx context.Context) ([]models.SourceCount, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT source, count(*) FROM orders
+		 WHERE created_at >= now() - interval '30 days'
+		   AND status <> 'cancelled'
+		 GROUP BY source ORDER BY count(*) DESC, source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]models.SourceCount, 0, 8)
+	for rows.Next() {
+		var sc models.SourceCount
+		if err := rows.Scan(&sc.Source, &sc.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
+}

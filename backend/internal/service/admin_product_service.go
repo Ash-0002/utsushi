@@ -19,6 +19,8 @@ var mediaKinds = map[string]bool{
 	"plain": true, "in_use": true, "in_hand": true, "scale": true, "macro": true,
 }
 
+const compareAtMessage = "The compare-at price must be higher than the price."
+
 type AdminProductService struct {
 	products   *repository.ProductRepo
 	categories *repository.CategoryRepo
@@ -92,6 +94,10 @@ func (s *AdminProductService) Update(ctx context.Context, id string, in models.P
 		return nil, err
 	}
 
+	if err := s.checkCompareAtAgainstStored(ctx, id, in); err != nil {
+		return nil, err
+	}
+
 	found, err := s.products.Update(ctx, id, in)
 	if err != nil {
 		return nil, s.classify(err)
@@ -100,6 +106,33 @@ func (s *AdminProductService) Update(ctx context.Context, id string, in models.P
 		return nil, ErrNotFound
 	}
 	return s.Get(ctx, id)
+}
+
+// checkCompareAtAgainstStored covers a PATCH that sends only one of price and
+// compare-at: the other side is read from the stored product, so a lone
+// change cannot leave the compare-at price at or below the price.
+func (s *AdminProductService) checkCompareAtAgainstStored(ctx context.Context, id string, in models.ProductInput) error {
+	if (in.CompareAtPaise != nil) == (in.PricePaise != nil) || in.ClearCompareAt {
+		return nil
+	}
+	stored, err := s.products.FindByID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("find product: %w", err)
+	}
+	if stored == nil {
+		return nil // Update reports the 404.
+	}
+	price, compare := stored.PricePaise, stored.CompareAtPaise
+	if in.PricePaise != nil {
+		price = *in.PricePaise
+	}
+	if in.CompareAtPaise != nil {
+		compare = in.CompareAtPaise
+	}
+	if compare != nil && *compare <= price {
+		return NewFieldError(map[string]string{"compareAtPaise": compareAtMessage})
+	}
+	return nil
 }
 
 // Delete is a soft delete: deleted_at is set and nothing is removed, because
@@ -190,6 +223,15 @@ func (s *AdminProductService) validate(ctx context.Context, in *models.ProductIn
 	if in.CompareAtPaise != nil && *in.CompareAtPaise < 0 {
 		fields["compareAtPaise"] = "A compare-at price cannot be negative."
 	}
+	if in.CompareAtPaise != nil && in.PricePaise != nil && *in.CompareAtPaise <= *in.PricePaise {
+		fields["compareAtPaise"] = compareAtMessage
+	}
+	if in.ExtraCostPaise != nil && *in.ExtraCostPaise < 0 {
+		fields["extraCostPaise"] = "Extra cost cannot be negative."
+	}
+	if in.FilamentPricePerKgPaise != nil && *in.FilamentPricePerKgPaise < 0 {
+		fields["filamentPricePerKgPaise"] = "A filament price cannot be negative."
+	}
 	if in.LeadTimeDays != nil && *in.LeadTimeDays < 0 {
 		fields["leadTimeDays"] = "Lead time cannot be negative."
 	}
@@ -257,6 +299,13 @@ func validateVariants(fields map[string]string, in []models.VariantInput, create
 		}
 		if v.Position < 0 {
 			fields[fmt.Sprintf("variants.%d.position", i)] = "Position cannot be negative."
+		}
+		if u := strings.TrimSpace(v.ImageURL); u != "" &&
+			(len(u) > 600 || !(strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://"))) {
+			fields[fmt.Sprintf("variants.%d.imageUrl", i)] = "Upload the colour image again."
+		}
+		if v.FilamentPricePerKgPaise != nil && *v.FilamentPricePerKgPaise < 0 {
+			fields[fmt.Sprintf("variants.%d.filamentPricePerKgPaise", i)] = "A filament price cannot be negative."
 		}
 	}
 }

@@ -48,12 +48,11 @@ export function sumPaise(values: readonly number[]): number {
 }
 
 /**
- * Whole-percent discount, rounded down, or null when there is no offer.
- * Integer maths: (saving * 100) / was.
+ * Percent off for a listing badge: round((compareAt - price) / compareAt * 100).
+ * Null unless compareAt is above price and the result is at least 1.
  */
-export function discountPercent(pricePaise: number, compareAtPaise: number | null | undefined): number | null {
+export function percentOff(pricePaise: number, compareAtPaise: number | null | undefined): number | null {
   if (!compareAtPaise || compareAtPaise <= pricePaise) return null;
-  const saving = compareAtPaise - pricePaise;
-  const pct = Math.trunc((saving * 100) / compareAtPaise);
-  return pct > 0 ? pct : null;
+  const pct = Math.round(((compareAtPaise - pricePaise) / compareAtPaise) * 100);
+  return pct >= 1 ? pct : null;
 }

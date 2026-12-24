@@ -43,6 +43,12 @@ type Product struct {
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	DeletedAt        *time.Time `json:"-"`
+
+	// Costing inputs are private to the admin. They are tagged json:"-" so the
+	// public API cannot emit them even by accident; the admin handler adds
+	// them back in its own response shape.
+	ExtraCostPaise          int  `json:"-"`
+	FilamentPricePerKgPaise *int `json:"-"`
 }
 
 // Thumbnail returns the first image by position, or nil when the product has
@@ -63,6 +69,11 @@ type Variant struct {
 	PriceDeltaPaise int     `json:"priceDeltaPaise"`
 	IsAvailable     bool    `json:"isAvailable"`
 	Position        int     `json:"position"`
+	// ImageURL is the one picture shown when this colour is selected.
+	ImageURL *string `json:"imageUrl"`
+	// FilamentPricePerKgPaise overrides the product's filament price for this
+	// colour. Admin only, so it never reaches the public JSON.
+	FilamentPricePerKgPaise *int `json:"-"`
 }
 
 type Media struct {
@@ -122,6 +133,25 @@ type Order struct {
 	CreatedAt     time.Time    `json:"createdAt"`
 	UpdatedAt     time.Time    `json:"updatedAt"`
 
+	// The fields below are loaded only by the admin queries, so the public
+	// tracking response leaves them out (zero values are omitted).
+	PaymentRef *string `json:"paymentRef,omitempty"`
+	AdminNote  *string `json:"adminNote,omitempty"`
+	// Source is where the order came from: website, instagram, a tag the
+	// owner typed. Not the checkout channel.
+	Source string `json:"source,omitempty"`
+	// ItemsDone and ItemsTotal drive the production checklist count.
+	ItemsDone  *int `json:"itemsDone,omitempty"`
+	ItemsTotal *int `json:"itemsTotal,omitempty"`
+	// RelatedOrder is the order this one is a return or replacement for.
+	// LinkedOrders is the reverse: orders that point at this one.
+	RelatedOrder *OrderLink  `json:"relatedOrder,omitempty"`
+	LinkedOrders []OrderLink `json:"linkedOrders,omitempty"`
+
+	// RelatedOrderID and RelationKind are the write side of RelatedOrder.
+	RelatedOrderID *string `json:"-"`
+	RelationKind   *string `json:"-"`
+
 	// Promo is set by the service for the moment of creation only, so the
 	// repository can redeem the code in the same transaction as the order.
 	Promo *PromoApplied `json:"-"`
@@ -139,6 +169,17 @@ type OrderItem struct {
 	UnitPricePaise      int     `json:"unitPricePaise"`
 	Quantity            int     `json:"quantity"`
 	LineTotalPaise      int     `json:"lineTotalPaise"`
+	// IsDone is the production checklist tick: this line has been printed.
+	IsDone bool `json:"isDone"`
+}
+
+// OrderLink is a short reference to another order, for the return and
+// replacement links shown on both orders.
+type OrderLink struct {
+	ID          string `json:"id"`
+	OrderNumber string `json:"orderNumber"`
+	Kind        string `json:"kind"`
+	Status      string `json:"status,omitempty"`
 }
 
 type OrderEvent struct {

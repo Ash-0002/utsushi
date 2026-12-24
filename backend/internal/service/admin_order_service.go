@@ -83,10 +83,12 @@ func AllowedTransitions(from string) []string {
 
 type AdminOrderService struct {
 	orders *repository.OrderRepo
+	// products prices the catalogue lines of an order entered by hand.
+	products *repository.ProductRepo
 }
 
-func NewAdminOrderService(o *repository.OrderRepo) *AdminOrderService {
-	return &AdminOrderService{orders: o}
+func NewAdminOrderService(o *repository.OrderRepo, p *repository.ProductRepo) *AdminOrderService {
+	return &AdminOrderService{orders: o, products: p}
 }
 
 // OrderList carries the page meta beside the rows.
@@ -110,6 +112,12 @@ func (s *AdminOrderService) List(ctx context.Context, f models.OrderFilter) (*Or
 	f.PaymentStatus = strings.TrimSpace(f.PaymentStatus)
 	if f.PaymentStatus != "" && !paymentStatuses[f.PaymentStatus] {
 		fields["paymentStatus"] = "Unknown payment status."
+	}
+	if f.Source = strings.TrimSpace(f.Source); f.Source != "" {
+		var ok bool
+		if f.Source, ok = normaliseSource(f.Source); !ok {
+			fields["source"] = sourceMessage
+		}
 	}
 
 	// A search that holds no letters is treated as a phone number and
@@ -198,15 +206,7 @@ func (s *AdminOrderService) SetPayment(ctx context.Context, id, paymentStatus, p
 	paymentRef = strings.TrimSpace(paymentRef)
 
 	fields := map[string]string{}
-	if !paymentStatuses[paymentStatus] {
-		fields["paymentStatus"] = "Payment status must be pending, paid, refunded or failed."
-	}
-	if !validator.InRange(paymentRef, 0, 120) {
-		fields["paymentRef"] = "Keep the reference under 120 characters."
-	}
-	if paymentStatus == "paid" && paymentRef == "" {
-		fields["paymentRef"] = "Enter the UPI reference from the bank app."
-	}
+	checkPayment(paymentStatus, paymentRef, fields)
 	if len(fields) > 0 {
 		return nil, NewFieldError(fields)
 	}
@@ -224,6 +224,21 @@ func (s *AdminOrderService) SetPayment(ctx context.Context, id, paymentStatus, p
 		return nil, ErrNotFound
 	}
 	return order, nil
+}
+
+// checkPayment is the rule for recording money: a known status, a short
+// reference, and a reference for anything marked paid. The mark-paid endpoint
+// and an order entered by hand both go through it, so there is one rule.
+func checkPayment(paymentStatus, paymentRef string, fields map[string]string) {
+	if !paymentStatuses[paymentStatus] {
+		fields["paymentStatus"] = "Payment status must be pending, paid, refunded or failed."
+	}
+	if !validator.InRange(paymentRef, 0, 120) {
+		fields["paymentRef"] = "Keep the reference under 120 characters."
+	}
+	if paymentStatus == "paid" && paymentRef == "" {
+		fields["paymentRef"] = "Enter the UPI reference from the bank app."
+	}
 }
 
 // SetAdminNote stores the internal note shown only in the admin.

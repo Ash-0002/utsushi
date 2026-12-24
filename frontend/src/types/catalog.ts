@@ -28,6 +28,8 @@ export interface Variant {
   priceDeltaPaise: number;
   isAvailable: boolean;
   position: number;
+  /** The one picture shown when this colour is selected; null when it has none. */
+  imageUrl?: string | null;
 }
 
 export interface Media {

@@ -379,42 +379,7 @@ func rupees(paise int) string {
 
 func validateNewOrder(in *models.NewOrder) error {
 	fields := map[string]string{}
-
-	in.Name = strings.TrimSpace(in.Name)
-	if !validator.InRange(in.Name, 2, 80) {
-		fields["name"] = "Enter your full name."
-	}
-
-	in.Phone = validator.NormalisePhone(in.Phone)
-	if !validator.IsPhone(in.Phone) {
-		fields["phone"] = "Enter a 10-digit mobile number we can reach on WhatsApp."
-	}
-
-	in.AddressLine1 = strings.TrimSpace(in.AddressLine1)
-	if !validator.InRange(in.AddressLine1, 5, 160) {
-		fields["addressLine1"] = "Enter the street address."
-	}
-
-	in.City = strings.TrimSpace(in.City)
-	if !validator.InRange(in.City, 2, 60) {
-		fields["city"] = "Enter the city."
-	}
-
-	in.State = strings.TrimSpace(in.State)
-	if !validator.InRange(in.State, 2, 60) {
-		fields["state"] = "Enter the state."
-	}
-
-	in.Pincode = strings.TrimSpace(in.Pincode)
-	if !validator.IsPincode(in.Pincode) {
-		fields["pincode"] = "Enter a 6-digit pincode."
-	}
-
-	if in.Email = strings.TrimSpace(in.Email); in.Email != "" {
-		if !strings.Contains(in.Email, "@") || !validator.InRange(in.Email, 5, 120) {
-			fields["email"] = "That email address does not look right."
-		}
-	}
+	validateCustomer(in, fields)
 
 	switch in.Channel {
 	case "":
@@ -457,6 +422,46 @@ func validateNewOrder(in *models.NewOrder) error {
 		return NewFieldError(fields)
 	}
 	return nil
+}
+
+// validateCustomer checks and tidies the customer and address fields, which
+// are the same for a checkout and for an order the owner enters by hand.
+func validateCustomer(in *models.NewOrder, fields map[string]string) {
+	in.Name = strings.TrimSpace(in.Name)
+	if !validator.InRange(in.Name, 2, 80) {
+		fields["name"] = "Enter your full name."
+	}
+
+	in.Phone = validator.NormalisePhone(in.Phone)
+	if !validator.IsPhone(in.Phone) {
+		fields["phone"] = "Enter a 10-digit mobile number we can reach on WhatsApp."
+	}
+
+	in.AddressLine1 = strings.TrimSpace(in.AddressLine1)
+	if !validator.InRange(in.AddressLine1, 5, 160) {
+		fields["addressLine1"] = "Enter the street address."
+	}
+
+	in.City = strings.TrimSpace(in.City)
+	if !validator.InRange(in.City, 2, 60) {
+		fields["city"] = "Enter the city."
+	}
+
+	in.State = strings.TrimSpace(in.State)
+	if !validator.InRange(in.State, 2, 60) {
+		fields["state"] = "Enter the state."
+	}
+
+	in.Pincode = strings.TrimSpace(in.Pincode)
+	if !validator.IsPincode(in.Pincode) {
+		fields["pincode"] = "Enter a 6-digit pincode."
+	}
+
+	if in.Email = strings.TrimSpace(in.Email); in.Email != "" {
+		if !strings.Contains(in.Email, "@") || !validator.InRange(in.Email, 5, 120) {
+			fields["email"] = "That email address does not look right."
+		}
+	}
 }
 
 func findVariant(p models.Product, variantID string) (models.Variant, bool) {

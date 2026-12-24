@@ -100,8 +100,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
     void (async () => {
       const result = await getDashboard();
       if (cancelled || !result.ok) return;
-      setReceivedCount(result.data.orderCounts?.received ?? 0);
-      setNewQuotes(result.data.newQuotes ?? 0);
+      setReceivedCount(result.data.ordersByStatus?.received ?? 0);
+      setNewQuotes(result.data.newQuoteCount ?? 0);
     })();
     return () => {
       cancelled = true;
