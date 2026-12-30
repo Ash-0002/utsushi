@@ -38,6 +38,10 @@ type Config struct {
 
 	Razorpay RazorpayConfig
 
+	// PayU is online payment by UPI. Off until PAYU_KEY and PAYU_SALT are set,
+	// and every order still works without it: the manual UPI hand-off stays.
+	PayU PayUConfig
+
 	OrderAlert OrderAlertConfig
 
 	RevalidateURL    string
@@ -90,6 +94,41 @@ type RazorpayConfig struct {
 func (r RazorpayConfig) Enabled() bool {
 	return r.KeyID != "" && r.KeySecret != ""
 }
+
+// PayUConfig is the PayU Hosted Checkout account, and the two public
+// addresses PayU needs to find us again.
+//
+// The key and salt are the on/off switch for the whole feature, the same way
+// RESEND_API_KEY is for order alerts. The salt is a secret: it signs every
+// payment and every answer, so it lives only in backend/.env or the hosting
+// dashboard, and nothing here ever prints it.
+type PayUConfig struct {
+	Key  string
+	Salt string
+	// Live is PAYU_MODE=live. The default, test, uses PayU's test servers,
+	// where no real money moves and the test key works.
+	Live bool
+	// UPIOnly (the default) shows only UPI on PayU's page. UPI is the one
+	// method with no per-payment fee on small orders; cards cost about 2% plus
+	// GST. PAYU_METHODS=all turns this off.
+	UPIOnly bool
+	// SiteURL is the storefront the customer lands on afterwards.
+	SiteURL string
+	// APIURL is this API as the customer's browser and PayU reach it. PayU
+	// posts the payment result there, so it must be a public address.
+	APIURL string
+
+	// PaymentURL and VerifyURL override PayU's own addresses. They are not
+	// read from the environment: a test points them at an httptest server.
+	PaymentURL string
+	VerifyURL  string
+}
+
+// Enabled reports whether online payment is switched on.
+func (p PayUConfig) Enabled() bool { return p.Key != "" && p.Salt != "" }
+
+// ReturnURL is where PayU sends the customer's browser with the result.
+func (p PayUConfig) ReturnURL() string { return p.APIURL + "/api/v1/payments/payu/return" }
 
 // defaultAdminBaseURL matches the frontend in development, where the admin
 // panel is served from /admin by the same Next app as the shop.
@@ -245,6 +284,62 @@ func Load() (*Config, error) {
 
 	if cfg.IsProduction() && cfg.WhatsAppNumber == "" {
 		problems = append(problems, "WHATSAPP_NUMBER is required in production")
+	}
+
+	// PayU. Both halves of the credential or neither: a key with no salt
+	// would start fine and then fail every checkout with a signature error.
+	payuMode := strings.ToLower(envOr("PAYU_MODE", "test"))
+	payuMethods := strings.ToLower(envOr("PAYU_METHODS", "upi"))
+	cfg.PayU = PayUConfig{
+		Key:     strings.TrimSpace(os.Getenv("PAYU_KEY")),
+		Salt:    strings.TrimSpace(os.Getenv("PAYU_SALT")),
+		Live:    payuMode == "live",
+		UPIOnly: payuMethods != "all",
+		SiteURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_SITE_URL")), "/"),
+		APIURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_API_URL")), "/"),
+	}
+	if (cfg.PayU.Key == "") != (cfg.PayU.Salt == "") {
+		problems = append(problems, "PAYU_KEY and PAYU_SALT must be set together")
+	}
+	if payuMode != "test" && payuMode != "live" {
+		problems = append(problems, `PAYU_MODE must be "test" or "live"`)
+	}
+	if payuMethods != "upi" && payuMethods != "all" {
+		problems = append(problems, `PAYU_METHODS must be "upi" or "all"`)
+	}
+	if cfg.PayU.Enabled() {
+		// Where the customer lands afterwards, and where PayU posts to. On one
+		// host (the free deployment) these are the same address, so the API
+		// address defaults to the site's; in development the API is its own
+		// port.
+		if cfg.PayU.SiteURL == "" {
+			if cfg.IsProduction() {
+				problems = append(problems,
+					"PUBLIC_SITE_URL is required in production when PAYU_KEY is set: PayU sends the customer back there")
+			}
+			cfg.PayU.SiteURL = "http://localhost:3000"
+		}
+		if cfg.PayU.APIURL == "" {
+			if cfg.FrontendUpstream != "" {
+				cfg.PayU.APIURL = cfg.PayU.SiteURL
+			} else {
+				cfg.PayU.APIURL = fmt.Sprintf("http://localhost:%d", cfg.Port)
+			}
+		}
+		// A slice, not a map: the problems are printed, and a restart that
+		// shuffles their order makes two runs of the same mistake look
+		// different.
+		for _, u := range []struct{ name, value string }{
+			{"PUBLIC_SITE_URL", cfg.PayU.SiteURL},
+			{"PUBLIC_API_URL", cfg.PayU.APIURL},
+		} {
+			switch {
+			case !isAbsoluteHTTPURL(u.value):
+				problems = append(problems, u.name+` must be an absolute http(s) URL, such as "https://utsushi.onrender.com"`)
+			case (cfg.IsProduction() || cfg.PayU.Live) && !strings.HasPrefix(u.value, "https://"):
+				problems = append(problems, u.name+" must be https:// in production or live mode: PayU will not return customers to plain http")
+			}
+		}
 	}
 
 	// A half-configured alert is worse than no alert: the server starts, every

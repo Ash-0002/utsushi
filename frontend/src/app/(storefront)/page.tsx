@@ -1,4 +1,4 @@
-import Image from 'next/image';
+// import Image from 'next/image'; // bring back together with the commented-out <Image> below
 import Link from 'next/link';
 import { getCategories, getProducts } from '@/lib/api-client';
 import { buttonClasses } from '@/components/ui';

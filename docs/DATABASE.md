@@ -224,7 +224,7 @@ No `user_id`. Guest checkout only.
 | `phone` | E.164-ish, normalised to digits. Used with `order_number` to authorise tracking |
 | `status` | `received` \| `queued` \| `printing` \| `packed` \| `shipped` \| `delivered` \| `cancelled` |
 | `payment_status` | `pending` \| `paid` \| `refunded` \| `failed` |
-| `payment_method` | `upi_manual` \| `razorpay` \| `cod` |
+| `payment_method` | `upi_manual` \| `payu` \| `razorpay` \| `cod`. `payu` since migration 0013 |
 | `channel` | `whatsapp` \| `web` — which checkout produced it. Tells us when to switch phases |
 | `subtotal_paise`, `shipping_paise`, `total_paise` | all integers; `total = subtotal + shipping` is asserted in the service |
 | `source` | Where the order came from (migration 0011): `website`, `instagram`, or any tag the owner types. 1-30 chars, lowercase letters, digits, spaces, hyphens. Separate from `channel`. Backfilled from `channel` |
@@ -244,6 +244,21 @@ never changes the order's status.
 
 Append-only. One row per status transition, with `created_by` pointing at the
 admin who made it. This is the audit trail referenced in `ARCHITECTURE.md` §7.
+
+### `payment_attempts`
+
+One row per trip to PayU for one order (migration 0013). A failed attempt followed
+by a successful retry is two rows. Admin only: the public tracking read never
+loads it.
+
+| Column | Notes |
+| ------ | ----- |
+| `order_id` | FK to `orders`, cascades |
+| `txnid` | Unique. What PayU calls the transaction; we generate it (`ut` + 20 hex) |
+| `amount_paise` | The order's total at the moment the customer was sent to PayU. PayU's answer is compared with this, never with anything the browser says |
+| `status` | `pending` \| `success` \| `failure` |
+| `provider_ref`, `bank_ref`, `mode` | PayU's id, the bank's reference (UPI: the RRN), and the method used |
+| `error_message` | The bank's reason for a failure, or a warning for the owner (wrong amount, paid twice). Kept here, not in `order_events`, because the customer can read the timeline |
 
 ### `quote_requests`
 

@@ -30,6 +30,13 @@ var wantRoutes = []string{
 	"POST /api/v1/promo/preview",
 	"GET /api/v1/instagram",
 
+	// PayU. Start is called by the customer's browser; return and webhook are
+	// called by PayU. All three answer "not available" when PayU is off.
+	"POST /api/v1/payments/payu/start",
+	"POST /api/v1/payments/payu/return",
+	"GET /api/v1/payments/payu/return",
+	"POST /api/v1/payments/payu/webhook",
+
 	// Admin authentication. The first three are deliberately outside
 	// RequireAdmin: login has no token yet, and refresh and logout are
 	// reached exactly when the access token has expired.
@@ -62,6 +69,7 @@ var wantRoutes = []string{
 	"PATCH /api/v1/admin/orders/:id/items/:itemId",
 	"PATCH /api/v1/admin/orders/:id/status",
 	"PATCH /api/v1/admin/orders/:id/payment",
+	"POST /api/v1/admin/orders/:id/payment/recheck",
 	"PATCH /api/v1/admin/orders/:id/note",
 
 	"GET /api/v1/admin/quotes",

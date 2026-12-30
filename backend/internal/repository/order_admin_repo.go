@@ -135,6 +135,11 @@ func (r *OrderRepo) FindByID(ctx context.Context, id string) (*models.Order, err
 	if err = r.loadLinks(ctx, o); err != nil {
 		return nil, err
 	}
+	// Online payment attempts are admin-only, which is why they are loaded
+	// here and not by FindByNumber, the public tracking read.
+	if o.Payments, err = (&PaymentRepo{db: r.db}).ForOrder(ctx, o.ID); err != nil {
+		return nil, err
+	}
 	return o, nil
 }
 

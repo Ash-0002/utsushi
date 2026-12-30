@@ -43,6 +43,8 @@ type createOrderRequest struct {
 	Note      string `json:"note"`
 	Channel   string `json:"channel"`
 	PromoCode string `json:"promoCode"`
+	// PaymentMethod is "upi_manual" (the default) or "payu".
+	PaymentMethod string `json:"paymentMethod"`
 }
 
 func (h *OrderHandler) Create(c *gin.Context) {
@@ -64,6 +66,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		Note:           req.Note,
 		Channel:        req.Channel,
 		PromoCode:      req.PromoCode,
+		PaymentMethod:  req.PaymentMethod,
 		IdempotencyKey: strings.TrimSpace(c.GetHeader("Idempotency-Key")),
 		Lines:          make([]models.NewOrderLine, 0, len(req.Items)),
 	}
@@ -91,6 +94,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		"totalPaise":    o.TotalPaise,
 		"status":        o.Status,
 		"paymentStatus": o.PaymentStatus,
+		"paymentMethod": o.PaymentMethod,
 		"dispatchBy":    o.DispatchBy,
 		"items":         o.Items,
 		"whatsappUrl":   created.WhatsAppURL,

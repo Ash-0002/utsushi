@@ -353,6 +353,18 @@ export function setOrderPayment(
   });
 }
 
+/**
+ * POST /admin/orders/:id/payment/recheck — asks PayU what happened to the
+ * order's unsettled payments and applies the answer. The cure for a customer
+ * who says they paid while the order still says pending.
+ */
+export function recheckOrderPayment(id: string): Promise<ApiResult<AdminOrderEnvelope>> {
+  return send<AdminOrderEnvelope>(`/orders/${encodeURIComponent(id)}/payment/recheck`, {
+    method: 'POST',
+    timeoutMs: 20000,
+  });
+}
+
 /** POST /admin/orders — an order the owner enters by hand. */
 export function createOrder(body: ManualOrderWrite): Promise<ApiResult<AdminOrderEnvelope>> {
   return send<AdminOrderEnvelope>('/orders', { method: 'POST', body: body as unknown as Json });

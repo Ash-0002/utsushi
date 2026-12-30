@@ -39,8 +39,26 @@ type OrderService struct {
 	alerts notify.Sender
 	// adminBaseURL is where the alert's "open this order" link points.
 	adminBaseURL string
-	log          *slog.Logger
+	// onlinePayments is true when PayU is configured. Without it an order can
+	// only be placed for the manual UPI flow.
+	onlinePayments bool
+	log            *slog.Logger
 }
+
+// SetOnlinePayments tells the service whether PayU is available. A setter
+// rather than a constructor argument keeps every existing caller unchanged:
+// the default, and the state of every test that predates PayU, is "off".
+func (s *OrderService) SetOnlinePayments(on bool) { s.onlinePayments = on }
+
+// Payment methods a customer can choose at checkout.
+const (
+	PaymentManualUPI = "upi_manual"
+	PaymentPayU      = "payu"
+
+	// PayU rejects an email longer than this, so it is refused up front
+	// rather than after the customer has been sent to PayU.
+	maxPayUEmail = 50
+)
 
 func NewOrderService(o *repository.OrderRepo, p *repository.ProductRepo,
 	s *repository.SettingsRepo, promos *PromoService, whatsApp string,
@@ -75,6 +93,9 @@ type CreatedOrder struct {
 // security-sensitive function in the codebase.
 func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*CreatedOrder, error) {
 	if err := validateNewOrder(&in); err != nil {
+		return nil, err
+	}
+	if err := s.validatePaymentChoice(&in); err != nil {
 		return nil, err
 	}
 
@@ -126,7 +147,7 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 		City:          in.City,
 		State:         in.State,
 		Pincode:       in.Pincode,
-		PaymentMethod: "upi_manual",
+		PaymentMethod: in.PaymentMethod,
 		Channel:       in.Channel,
 		Items:         make([]models.OrderItem, 0, len(in.Lines)),
 	}
@@ -274,9 +295,49 @@ func (s *OrderService) Create(ctx context.Context, in models.NewOrder) (*Created
 	// new -- a repeat submission returns above, so the owner is not emailed
 	// twice about one order. This hands off to a goroutine and returns at
 	// once; see notifyOrderPlaced for why it cannot touch this request.
-	s.notifyOrderPlaced(ctx, order)
+	//
+	// An online order is the exception. It exists the moment the customer
+	// reaches checkout but is not an order until PayU says the money has
+	// arrived, and most of them (an abandoned PayU page, a declined card)
+	// never will. The owner is told when it is paid instead.
+	if order.PaymentMethod != PaymentPayU {
+		s.notifyOrderPlaced(ctx, order)
+	}
 
 	return s.decorate(ctx, order)
+}
+
+// validatePaymentChoice settles which way the customer is paying and refuses
+// a choice the shop cannot honour. The empty value means the manual UPI flow,
+// which is what every client that predates PayU sends.
+func (s *OrderService) validatePaymentChoice(in *models.NewOrder) error {
+	switch strings.TrimSpace(in.PaymentMethod) {
+	case "", PaymentManualUPI:
+		in.PaymentMethod = PaymentManualUPI
+		return nil
+	case PaymentPayU:
+		in.PaymentMethod = PaymentPayU
+	default:
+		return NewFieldError(map[string]string{"paymentMethod": "Choose how you would like to pay."})
+	}
+
+	if !s.onlinePayments {
+		return NewFieldError(map[string]string{
+			"paymentMethod": "Online payment is not available right now. Please order on WhatsApp instead.",
+		})
+	}
+	// PayU sends the receipt to this address and will not accept a payment
+	// without one, so it is required here and not after the fact.
+	email := strings.TrimSpace(in.Email)
+	switch {
+	case email == "":
+		return NewFieldError(map[string]string{"email": "Enter your email to pay online."})
+	case len(email) > maxPayUEmail:
+		return NewFieldError(map[string]string{
+			"email": fmt.Sprintf("Use an email of %d characters or fewer to pay online.", maxPayUEmail),
+		})
+	}
+	return nil
 }
 
 // Track returns an order for the public tracking page. The phone number must

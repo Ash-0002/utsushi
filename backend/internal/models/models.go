@@ -143,6 +143,8 @@ type Order struct {
 	// ItemsDone and ItemsTotal drive the production checklist count.
 	ItemsDone  *int `json:"itemsDone,omitempty"`
 	ItemsTotal *int `json:"itemsTotal,omitempty"`
+	// Payments are this order's PayU attempts, newest first. Admin only.
+	Payments []PaymentAttempt `json:"payments,omitempty"`
 	// RelatedOrder is the order this one is a return or replacement for.
 	// LinkedOrders is the reverse: orders that point at this one.
 	RelatedOrder *OrderLink  `json:"relatedOrder,omitempty"`
@@ -199,16 +201,20 @@ type NewOrderLine struct {
 // NewOrder is the validated checkout input. It deliberately carries no
 // prices: every amount is recomputed server-side.
 type NewOrder struct {
-	Name           string
-	Phone          string
-	Email          string
-	AddressLine1   string
-	AddressLine2   string
-	City           string
-	State          string
-	Pincode        string
-	Note           string
-	Channel        string
+	Name         string
+	Phone        string
+	Email        string
+	AddressLine1 string
+	AddressLine2 string
+	City         string
+	State        string
+	Pincode      string
+	Note         string
+	Channel      string
+	// PaymentMethod is what the customer chose: "upi_manual" (the default, a
+	// UPI transfer confirmed by hand) or "payu" (paid online, confirmed by
+	// PayU). Anything else is refused.
+	PaymentMethod  string
 	Lines          []NewOrderLine
 	IdempotencyKey string
 	// PromoCode is whatever the customer typed; the service normalises it.

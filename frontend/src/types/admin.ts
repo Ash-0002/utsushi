@@ -122,6 +122,21 @@ export interface AdminOrderItem extends OrderItem {
   isDone?: boolean;
 }
 
+/** One trip to PayU for an order. Admin only: the public API never sends these. */
+export interface AdminPaymentAttempt {
+  id: string;
+  txnid: string;
+  status: 'pending' | 'success' | 'failure';
+  amountPaise: number;
+  mode?: string | null;
+  providerRef?: string | null;
+  bankRef?: string | null;
+  /** The bank's reason for a failure, or a warning that needs the owner's attention. */
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** GET /admin/orders/:id — items, events and the full address. */
 export interface AdminOrderDetail extends AdminOrderListItem {
   email?: string | null;
@@ -136,6 +151,8 @@ export interface AdminOrderDetail extends AdminOrderListItem {
   adminNote?: string | null;
   items: AdminOrderItem[];
   events: OrderEvent[];
+  /** PayU attempts, newest first. Absent on orders that were never paid online. */
+  payments?: AdminPaymentAttempt[];
   updatedAt?: string;
   /** The order this one is a return or replacement for. */
   relatedOrder?: OrderLink;

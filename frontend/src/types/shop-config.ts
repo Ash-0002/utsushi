@@ -20,4 +20,6 @@ export interface ShopConfig {
   freeShippingThresholdPaise: number;
   dispatchDaysMin: number;
   dispatchDaysMax: number;
+  /** True when the server has PayU switched on. Says nothing about credentials. */
+  onlinePayment: boolean;
 }

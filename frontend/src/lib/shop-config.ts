@@ -61,6 +61,9 @@ function parseShopConfig(body: unknown): ShopConfig | null {
     freeShippingThresholdPaise: c.freeShippingThresholdPaise,
     dispatchDaysMin: c.dispatchDaysMin,
     dispatchDaysMax: c.dispatchDaysMax,
+    // Optional on the wire: an API that predates PayU simply lacks the key,
+    // and that must read as "off", not as a config we cannot trust.
+    onlinePayment: c.onlinePayment === true,
   };
 }
 

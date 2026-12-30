@@ -322,6 +322,8 @@ Set in Render → Environment. Nothing in this table belongs in the repository.
 | `NEXT_PUBLIC_SITE_URL` | yes | The site's own address. Build time |
 | `NEXT_PUBLIC_WHATSAPP`, `NEXT_PUBLIC_INSTAGRAM` | optional | Shown on the site. Build time |
 | `RESEND_API_KEY`, `ORDER_ALERT_TO`, `ORDER_ALERT_FROM`, `ADMIN_BASE_URL` | for alerts | Leave `RESEND_API_KEY` empty to switch alerts off. If it is set, the other three must be valid or the server refuses to start |
+| `PAYU_KEY`, `PAYU_SALT`, `PUBLIC_SITE_URL` | for online payment | Leave `PAYU_KEY` and `PAYU_SALT` empty to switch PayU off. If one is set the other must be too. `PUBLIC_SITE_URL` is the site's https address and is required once PayU is on. See `PAYMENTS.md` |
+| `PAYU_MODE`, `PAYU_METHODS` | no | `test` (default) or `live`; `upi` (default) or `all`. Live also needs PayU's business approval |
 | `CORS_ORIGINS` | no | Not needed: the site and API share an address |
 
 Values marked "build time" are written into the pages when the image is built.

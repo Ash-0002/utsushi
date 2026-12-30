@@ -5,6 +5,7 @@ import { use, useEffect, useState } from 'react';
 import { formatPaise } from '@/lib/money';
 import { Skeleton, buttonClasses } from '@/components/ui';
 import { UpiPayment } from '@/components/storefront/UpiPayment';
+import { PayUOrderStatus, type PayReturn } from '@/components/storefront/PayUOrderStatus';
 import type { CreatedOrder } from '@/types';
 
 /**
@@ -48,8 +49,15 @@ export default function OrderPlacedPage(
   const { orderNumber } = use(params);
   const [order, setOrder] = useState<CreatedOrder | null>(null);
   const [ready, setReady] = useState(false);
+  // What PayU's redirect put in ?pay=. Read here rather than with
+  // useSearchParams so the page needs no Suspense boundary.
+  const [payResult, setPayResult] = useState<PayReturn>(null);
 
   useEffect(() => {
+    const pay = new URLSearchParams(window.location.search).get('pay');
+    if (pay === 'success' || pay === 'failed' || pay === 'pending' || pay === 'unverified') {
+      setPayResult(pay);
+    }
     try {
       const raw = sessionStorage.getItem(`uts_order_${orderNumber}`);
       if (raw) {
@@ -67,6 +75,20 @@ export default function OrderPlacedPage(
     return (
       <div className="uts-container uts-section">
         <Skeleton className="mx-auto h-12 w-72" />
+      </div>
+    );
+  }
+
+  // An order paid through PayU has its own page. Manual UPI orders, and every
+  // order placed before PayU existed, carry on to the QR below unchanged.
+  if (order?.paymentMethod === 'payu' || payResult !== null) {
+    return (
+      <div className="uts-container uts-section">
+        <PayUOrderStatus
+          orderNumber={orderNumber}
+          totalPaise={order?.totalPaise}
+          result={payResult}
+        />
       </div>
     );
   }

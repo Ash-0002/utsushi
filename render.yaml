@@ -65,6 +65,23 @@ services:
       - key: ORDER_ALERT_FROM
         value: "Utsushi <onboarding@resend.dev>"
 
+      # Online payment through PayU. Leave PAYU_KEY and PAYU_SALT empty (or
+      # delete them) to keep the manual UPI QR as the only way to pay. Type the
+      # salt into Render yourself; it is a secret and never goes in this file.
+      # PUBLIC_SITE_URL is the site's own https address, the same value as
+      # NEXT_PUBLIC_SITE_URL below. See docs/PAYMENTS.md for the test-mode
+      # checklist before switching PAYU_MODE to live.
+      - key: PAYU_KEY
+        sync: false
+      - key: PAYU_SALT
+        sync: false
+      - key: PAYU_MODE
+        value: test
+      - key: PAYU_METHODS
+        value: upi
+      - key: PUBLIC_SITE_URL
+        sync: false
+
       # Known only once Render has given the service its address. Set after
       # the first deploy; see DEPLOY.md step 4.
       - key: NEXT_PUBLIC_SITE_URL

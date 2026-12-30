@@ -14,6 +14,7 @@ import (
 	"github.com/Ash-0002/utsushi/backend/internal/handler/public"
 	"github.com/Ash-0002/utsushi/backend/internal/middleware"
 	"github.com/Ash-0002/utsushi/backend/internal/notify"
+	"github.com/Ash-0002/utsushi/backend/internal/payu"
 	"github.com/Ash-0002/utsushi/backend/internal/repository"
 	"github.com/Ash-0002/utsushi/backend/internal/response"
 	"github.com/Ash-0002/utsushi/backend/internal/service"
@@ -111,6 +112,34 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	settingsSvc := service.NewSettingsService(settingsRepo)
 	dashboardSvc := service.NewDashboardService(dashboardRepo, quoteRepo)
 	adminOrderSvc := service.NewAdminOrderService(orderRepo, productRepo)
+
+	// Online payment through PayU. Dormant without PAYU_KEY and PAYU_SALT:
+	// the service stays nil, the endpoints answer "not available", checkout
+	// does not offer it, and the manual UPI flow carries on exactly as before.
+	var paymentSvc *service.PaymentService
+	if cfg.PayU.Enabled() {
+		account := payu.Account{
+			Key: cfg.PayU.Key, Salt: cfg.PayU.Salt, Live: cfg.PayU.Live,
+			PaymentURL: cfg.PayU.PaymentURL, VerifyURL: cfg.PayU.VerifyURL,
+		}
+		paymentSvc = service.NewPaymentService(orderRepo, repository.NewPaymentRepo(database),
+			service.PaymentConfig{
+				Account: account, ReturnURL: cfg.PayU.ReturnURL(), UPIOnly: cfg.PayU.UPIOnly,
+			},
+			payu.NewClient(account), alertSender, cfg.OrderAlert.AdminBaseURL, log)
+		orderSvc.SetOnlinePayments(true)
+		settingsSvc.SetOnlinePayments(true)
+		mode := "test"
+		if cfg.PayU.Live {
+			mode = "live"
+		}
+		log.Info("online payment (PayU) enabled", "mode", mode, "upi_only", cfg.PayU.UPIOnly,
+			"return_url", cfg.PayU.ReturnURL())
+	} else {
+		log.Info("online payment (PayU) disabled",
+			"reason", "PAYU_KEY and PAYU_SALT are not set",
+			"effect", "customers pay by the manual UPI flow")
+	}
 	adminProductSvc := service.NewAdminProductService(productRepo, categoryRepo)
 	adminCategorySvc := service.NewAdminCategoryService(categoryRepo, productRepo)
 	adminPromoSvc := service.NewAdminPromoService(promoRepo)
@@ -127,11 +156,14 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 		return database.Health(c.Request.Context())
 	})
 
+	payments := public.NewPaymentHandler(paymentSvc, cfg.PayU.SiteURL, log)
+
 	adminAuth := admin.NewAuthHandler(authSvc, cfg.IsProduction(), log)
 	adminDashboard := admin.NewDashboardHandler(dashboardSvc, log)
 	adminProducts := admin.NewProductHandler(adminProductSvc, log)
 	adminCategories := admin.NewCategoryHandler(adminCategorySvc, log)
 	adminOrders := admin.NewOrderHandler(adminOrderSvc, log)
+	adminPayments := admin.NewPaymentHandler(paymentSvc, adminOrderSvc, log)
 	adminQuotes := admin.NewQuoteHandler(quoteSvc, log)
 	adminUploads := admin.NewUploadHandler(uploadSvc, log)
 	adminSettings := admin.NewSettingsHandler(settingsSvc, log)
@@ -192,6 +224,22 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 		v1.GET("/orders/:orderNumber",
 			middleware.RateLimit(20, time.Hour),
 			orders.Track)
+
+		// PayU. Start is keyed to an order number and phone, like tracking, but
+		// it only creates a pending attempt, so it is looser than tracking.
+		// Return and webhook are PayU's own calls (a customer's browser and
+		// PayU's servers), so they get room: a limit that a busy hour could
+		// trip would strand a paid customer on a pending page.
+		v1.POST("/payments/payu/start",
+			middleware.RateLimit(30, 10*time.Minute),
+			payments.Start)
+		v1.POST("/payments/payu/return",
+			middleware.RateLimit(60, 10*time.Minute),
+			payments.Return)
+		v1.GET("/payments/payu/return", payments.ReturnPage)
+		v1.POST("/payments/payu/webhook",
+			middleware.RateLimit(300, 10*time.Minute),
+			payments.Webhook)
 
 		// Same NAT reasoning as orders. A quote is cheaper to abuse than an
 		// order because it has no address to type, so this stays tighter --
@@ -263,6 +311,7 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 			authed.PATCH("/orders/:id/items/:itemId", adminOrders.ItemDone)
 			authed.PATCH("/orders/:id/status", adminOrders.Status)
 			authed.PATCH("/orders/:id/payment", adminOrders.Payment)
+			authed.POST("/orders/:id/payment/recheck", adminPayments.Recheck)
 			authed.PATCH("/orders/:id/note", adminOrders.Note)
 
 			authed.GET("/quotes", adminQuotes.List)

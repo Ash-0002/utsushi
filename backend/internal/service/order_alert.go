@@ -32,22 +32,31 @@ const alertSendTimeout = 30 * time.Second
 // misconfigured must change neither of those things -- so this function never
 // returns an error and the caller has nothing to check.
 func (s *OrderService) notifyOrderPlaced(ctx context.Context, o *models.Order) {
-	// A nil notifier, a notifier with no API key, or no order at all: in each
-	// case the shop is exactly as it was before this feature existed. The
-	// "disabled" fact is logged once at startup by whoever built the service,
-	// not here, because here is once per order.
-	if o == nil || s.alerts == nil || !s.alerts.Enabled() {
+	if o == nil {
 		return
 	}
-
-	// The message and the order number are built here, on this goroutine,
-	// while the order is still ours alone. The goroutine below reads nothing
-	// the caller may still be writing.
-	msg := notify.Message{
+	sendOwnerAlert(ctx, s.alerts, s.logger(), notify.Message{
 		Subject: orderAlertSubject(o),
 		Body:    orderAlertBody(o, s.adminBaseURL),
+	}, o.OrderNumber)
+}
+
+// sendOwnerAlert emails the owner on a goroutine and returns at once. Both
+// the order service ("new order") and the payment service ("order paid") use
+// it, so the reasoning below lives in one place.
+//
+// A nil notifier, or one with no API key, leaves the shop exactly as it was
+// before this feature existed. The "disabled" fact is logged once at startup
+// by whoever built the service, not here, because here is once per alert.
+func sendOwnerAlert(ctx context.Context, alerts notify.Sender, log *slog.Logger,
+	msg notify.Message, number string) {
+
+	if alerts == nil || !alerts.Enabled() {
+		return
 	}
-	number := o.OrderNumber
+	if log == nil {
+		log = slog.Default()
+	}
 
 	/*
 	 * Why the request context is thrown away here.
@@ -74,19 +83,19 @@ func (s *OrderService) notifyOrderPlaced(ctx context.Context, o *models.Order) {
 	go func() {
 		defer cancel()
 
-		if err := s.alerts.Send(sendCtx, msg); err != nil {
+		if err := alerts.Send(sendCtx, msg); err != nil {
 			// The order number and the provider's status, so the owner can be
 			// told why an alert never arrived. Not the message, not the
 			// request body: that holds the customer's name and phone number
 			// and has no business in a log file.
-			s.logger().Warn("order alert email failed",
+			log.Warn("order alert email failed",
 				"order_number", number,
 				"provider_status", notify.StatusOf(err),
 				"error", err,
 			)
 			return
 		}
-		s.logger().Info("order alert email sent", "order_number", number)
+		log.Info("order alert email sent", "order_number", number)
 	}()
 }
 
@@ -113,9 +122,41 @@ func orderAlertSubject(o *models.Order) string {
 // admin panel already shows it to whoever is signed in; an alert exists to
 // say "go and look", not to be the record.
 func orderAlertBody(o *models.Order, adminBaseURL string) string {
+	return orderAlertText(o, adminBaseURL, fmt.Sprintf("Order %s was just placed.", o.OrderNumber))
+}
+
+// orderPaidSubject and orderPaidBody are the alert for an order PayU has
+// confirmed. For an online order this is the only alert: the order is not
+// worth the owner's attention until the money is in.
+func orderPaidSubject(o *models.Order) string {
+	return fmt.Sprintf("Paid: order %s - %s", o.OrderNumber, rupees(o.TotalPaise))
+}
+
+func orderPaidBody(o *models.Order, adminBaseURL string) string {
+	return orderAlertText(o, adminBaseURL,
+		fmt.Sprintf("Order %s was just paid online and is queued.", o.OrderNumber))
+}
+
+// paymentProblemSubject and paymentProblemBody tell the owner about a payment
+// that needs a decision (wrong amount, paid twice, paid after cancelling).
+func paymentProblemSubject(o *models.Order) string {
+	return fmt.Sprintf("Check payment: order %s", o.OrderNumber)
+}
+
+func paymentProblemBody(o *models.Order, adminBaseURL, problem string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Order %s (%s) has a payment that needs your attention.\n\n%s\n",
+		o.OrderNumber, rupees(o.TotalPaise), problem)
+	if link := orderAdminLink(adminBaseURL, o.ID); link != "" {
+		fmt.Fprintf(&b, "\nOpen it in the admin panel:\n%s\n", link)
+	}
+	return b.String()
+}
+
+func orderAlertText(o *models.Order, adminBaseURL, headline string) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "Order %s was just placed.\n\n", o.OrderNumber)
+	fmt.Fprintf(&b, "%s\n\n", headline)
 	fmt.Fprintf(&b, "Customer: %s\nPhone: %s\n\n", o.CustomerName, o.Phone)
 
 	b.WriteString("Items:\n")

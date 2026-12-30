@@ -15,7 +15,8 @@
 
 import { useState } from 'react';
 import { Button, Input } from '@/components/ui';
-import { setOrderPayment, setOrderStatus } from '@/lib/admin-api';
+import { recheckOrderPayment, setOrderPayment, setOrderStatus } from '@/lib/admin-api';
+import { formatPaise } from '@/lib/money';
 import type { AdminOrderDetail, AdminOrderEnvelope } from '@/types/admin';
 import type { ApiErrorBody, OrderStatus, PaymentStatus } from '@/types';
 import { Notice, Panel, OrderStatusPill, PaymentStatusPill } from './Chrome';
@@ -160,12 +161,23 @@ export function OrderPaymentControl({
   }
 
   return (
-    <Panel title="Payment" description="Phase 1 is a manual UPI transfer.">
+    <Panel
+      title="Payment"
+      description={
+        order.paymentMethod === 'payu'
+          ? 'Paid online through PayU.'
+          : 'A manual UPI transfer, confirmed by hand.'
+      }
+    >
       <div className="flex flex-col gap-4">
         <p className="flex items-center gap-2 text-sm text-muted">
           Now:
           <PaymentStatusPill status={order.paymentStatus} />
         </p>
+
+        {order.paymentMethod === 'payu' ? (
+          <PayUAttempts order={order} onUpdated={onUpdated} />
+        ) : null}
 
         <p
           role="note"
@@ -227,6 +239,96 @@ export function OrderPaymentControl({
         </div>
       </div>
     </Panel>
+  );
+}
+
+const ATTEMPT_LABEL: Record<string, string> = {
+  pending: 'Waiting for PayU',
+  success: 'Paid',
+  failure: 'Failed',
+};
+
+/**
+ * PayU's side of an online order: each attempt, and the button that asks
+ * PayU again. PayU normally tells us by itself within seconds; the button is
+ * for the day it does not.
+ */
+function PayUAttempts({
+  order,
+  onUpdated,
+}: {
+  order: AdminOrderDetail;
+  onUpdated: (next: AdminOrderEnvelope) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiErrorBody | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const attempts = order.payments ?? [];
+  const settled = order.paymentStatus === 'paid';
+
+  async function recheck() {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    const result = await recheckOrderPayment(order.id);
+    setBusy(false);
+    if (result.ok) {
+      setDone(
+        result.data.order.paymentStatus === 'paid'
+          ? 'PayU confirms this order is paid.'
+          : 'Checked with PayU. Nothing new to report.',
+      );
+      onUpdated(result.data);
+      return;
+    }
+    setError(result.error);
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded border border-line bg-panel-2 px-3 py-3">
+      <p className="font-mono text-2xs font-bold uppercase tracking-[0.12em] text-muted">
+        PayU attempts
+      </p>
+
+      {attempts.length === 0 ? (
+        <p className="text-sm text-muted">The customer has not been sent to PayU yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {attempts.map((a) => (
+            <li key={a.id} className="text-sm">
+              <span className="font-semibold text-bone">{ATTEMPT_LABEL[a.status] ?? a.status}</span>
+              <span className="ml-2 font-mono text-xs text-muted">{formatPaise(a.amountPaise)}</span>
+              <span className="ml-2 font-mono text-2xs text-dim">{formatWhen(a.createdAt)}</span>
+              {a.bankRef || a.providerRef ? (
+                <span className="mt-0.5 block font-mono text-2xs text-dim">
+                  {a.bankRef ? `Bank ref ${a.bankRef}` : ''}
+                  {a.bankRef && a.providerRef ? ' · ' : ''}
+                  {a.providerRef ? `PayU id ${a.providerRef}` : ''}
+                </span>
+              ) : null}
+              {a.errorMessage ? (
+                <span className="mt-0.5 block text-xs text-second">{a.errorMessage}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {error ? <Notice tone="bad">{error.message}</Notice> : null}
+      {done ? <Notice tone="ok">{done}</Notice> : null}
+
+      {!settled && attempts.length > 0 ? (
+        <div>
+          <Button variant="ghost" disabled={busy} onClick={() => void recheck()}>
+            {busy ? 'Asking PayU…' : 'Re-check with PayU'}
+          </Button>
+          <p className="mt-2 text-xs text-dim">
+            Use this if a customer says they paid and the order still says pending. If PayU shows
+            the payment, the order is marked paid and queued for you.
+          </p>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

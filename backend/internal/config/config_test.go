@@ -28,6 +28,10 @@ func setBaseEnv(t *testing.T) {
 	t.Setenv("ORDER_ALERT_TO", "")
 	t.Setenv("ORDER_ALERT_FROM", "")
 	t.Setenv("ADMIN_BASE_URL", "")
+	// A developer's own PayU keys must not change what these tests mean.
+	for _, k := range []string{"PAYU_KEY", "PAYU_SALT", "PAYU_MODE", "PAYU_METHODS", "PUBLIC_SITE_URL", "PUBLIC_API_URL"} {
+		t.Setenv(k, "")
+	}
 }
 
 func TestOrderAlertIsOffByDefault(t *testing.T) {

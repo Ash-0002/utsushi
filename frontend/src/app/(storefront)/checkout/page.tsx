@@ -2,7 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createOrder, getProductsByIds, previewPromo } from '@/lib/api-client';
+import { createOrder, getProductsByIds, previewPromo, startPayUPayment } from '@/lib/api-client';
+import { redirectToPayU, rememberPhone } from '@/lib/payu';
+import { freeShippingProgress, getShopConfig } from '@/lib/shop-config';
+import type { ShopConfig } from '@/types/shop-config';
 import { EMPTY_CART, readCart, subscribeCart, writeCart } from '@/lib/cart';
 import { formatPaise, linePaise, sumPaise, unitPaise } from '@/lib/money';
 import { validateCheckout, type CheckoutFields, type FieldErrors } from '@/lib/validation';
@@ -34,6 +37,13 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [ready, setReady] = useState(false);
 
+  // Online payment is offered only when the server says it is switched on.
+  // Until the answer arrives (or if it never does) checkout is the manual
+  // UPI flow, exactly as it was.
+  const [shopConfig, setShopConfig] = useState<ShopConfig | null>(null);
+  const [payOnline, setPayOnline] = useState(true);
+  const onlineAvailable = shopConfig?.onlinePayment === true;
+
   // A promo code is checked with the server before it is shown as applied,
   // and checked again, from scratch, when the order is placed. What is held
   // here is only what to display.
@@ -57,6 +67,16 @@ export default function CheckoutPage() {
     setReady(true);
     return subscribeCart(setCart);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getShopConfig(controller.signal).then((config) => {
+      if (!controller.signal.aborted) setShopConfig(config);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const online = onlineAvailable && payOnline;
 
   const idKey = useMemo(
     () => [...new Set(cart.lines.map((l) => l.productId))].sort().join(','),
@@ -113,6 +133,21 @@ export default function CheckoutPage() {
     [lines],
   );
 
+  /*
+   * What the customer will be asked to pay. When paying online the amount is
+   * shown on this page and then appears on PayU, so the two must agree: this
+   * is the server's own rule (order_service.go) applied to the same numbers.
+   * It is a display only; the server prices the order again and PayU is sent
+   * the server's figure.
+   */
+  const discountPaise = promo?.discountPaise ?? 0;
+  const shippingPaise = useMemo(() => {
+    if (!shopConfig) return null;
+    const progress = freeShippingProgress(subtotal - discountPaise, shopConfig);
+    return progress?.qualifies ? 0 : shopConfig.flatShippingPaise;
+  }, [discountPaise, shopConfig, subtotal]);
+  const totalPaise = shippingPaise === null ? null : subtotal - discountPaise + shippingPaise;
+
   // A saving worked out for one basket does not carry over to another.
   useEffect(() => {
     setPromo(null);
@@ -157,6 +192,13 @@ export default function CheckoutPage() {
       setFormError(null);
 
       const found = validateCheckout(fields);
+      if (online) {
+        // PayU sends the receipt here and will not take a payment without
+        // it, and refuses an address over 50 characters.
+        const email = fields.email.trim();
+        if (!email) found.email = 'Enter your email to pay online.';
+        else if (email.length > 50) found.email = 'Use an email of 50 characters or fewer to pay online.';
+      }
       if (lines.length === 0) found.items = 'Your cart is empty.';
       setErrors(found);
       // A code typed but never applied would be dropped without a word, and the
@@ -193,14 +235,15 @@ export default function CheckoutPage() {
             quantity: l.quantity,
           })),
           note: fields.note.trim() || undefined,
-          channel: 'whatsapp',
+          channel: online ? 'web' : 'whatsapp',
+          ...(online ? { paymentMethod: 'payu' as const } : {}),
           ...(promo ? { promoCode: promo.code } : {}),
         },
         idempotencyKey,
       );
-      setSubmitting(false);
 
       if (!result.ok) {
+        setSubmitting(false);
         if (result.error.fields) {
           // Server field keys look like items.0.variantId; surface those at
           // the top rather than attaching them to an input that does not exist.
@@ -242,9 +285,19 @@ export default function CheckoutPage() {
         /* a full or disabled sessionStorage must not block the order */
       }
       writeCart(EMPTY_CART);
+      rememberPhone(result.data.orderNumber, fields.phone.trim());
+
+      if (online) {
+        // The order is saved either way. If PayU cannot be started the
+        // customer lands on the order page, which has a "pay" button to try
+        // again, so a failure here costs a click and not the order.
+        const started = await startPayUPayment(result.data.orderNumber, fields.phone.trim());
+        if (started.ok && redirectToPayU(started.data)) return;
+      }
+      setSubmitting(false);
       router.push(`/order/${result.data.orderNumber}`);
     },
-    [cart.lines, fields, idempotencyKey, lines.length, promo, promoInput, router],
+    [cart.lines, fields, idempotencyKey, lines.length, online, promo, promoInput, router],
   );
 
   if (!ready || products === null) {
@@ -312,8 +365,9 @@ export default function CheckoutPage() {
               onChange={set('city')} autoComplete="address-level2" error={errors.city} />
             <Input id="co-state" label="State" value={fields.state}
               onChange={set('state')} autoComplete="address-level1" error={errors.state} />
-            <Input id="co-email" label="Email (optional)" value={fields.email}
-              onChange={set('email')} type="email" autoComplete="email" error={errors.email} />
+            <Input id="co-email" label={online ? 'Email' : 'Email (optional)'} value={fields.email}
+              onChange={set('email')} type="email" autoComplete="email"
+              hint={online ? 'PayU sends your receipt here.' : undefined} error={errors.email} />
             <div className="flex flex-col gap-2 sm:col-span-2">
               <label htmlFor="co-note" className="font-mono text-2xs font-bold uppercase text-muted">
                 Anything we should know (optional)
@@ -329,7 +383,52 @@ export default function CheckoutPage() {
           </div>
         </section>
 
-        <aside className="grid content-start gap-4">
+        {onlineAvailable ? (
+          <fieldset className="rounded-lg border border-line bg-panel lg:col-start-1">
+            <legend className="sr-only">How would you like to pay</legend>
+            <h2 className="border-b border-line px-5 py-3 font-mono text-[11px] tracking-widest text-dim">
+              HOW YOU PAY
+            </h2>
+            <div className="grid gap-3 p-5">
+              <label className="flex cursor-pointer items-start gap-3 text-sm">
+                <input
+                  type="radio"
+                  name="co-pay"
+                  checked={payOnline}
+                  onChange={() => setPayOnline(true)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-semibold text-bone">Pay now with UPI</span>
+                  <span className="block text-xs leading-relaxed text-muted">
+                    Opens your UPI app. Your order is confirmed the moment the payment lands.
+                  </span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-3 text-sm">
+                <input
+                  type="radio"
+                  name="co-pay"
+                  checked={!payOnline}
+                  onChange={() => setPayOnline(false)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-semibold text-bone">Order on WhatsApp, pay by UPI QR</span>
+                  <span className="block text-xs leading-relaxed text-muted">
+                    You scan a QR on the next page, and we confirm the payment by hand.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+        ) : null}
+
+        <aside
+          className={`grid content-start gap-4 lg:col-start-2 lg:row-start-1 ${
+            onlineAvailable ? 'lg:row-span-2' : ''
+          }`}
+        >
           <section className="rounded-lg border border-line bg-panel">
             <h2 className="border-b border-line px-5 py-3 font-mono text-[11px] tracking-widest text-dim">
               ORDER
@@ -359,10 +458,25 @@ export default function CheckoutPage() {
                   <span className="font-mono text-bone">&minus;{formatPaise(promo.discountPaise)}</span>
                 </div>
               ) : null}
-              <div className="flex items-baseline justify-between">
-                <span className="text-muted">Shipping</span>
-                <span className="text-xs text-dim">confirmed on WhatsApp</span>
-              </div>
+              {online && shippingPaise !== null && totalPaise !== null ? (
+                <>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-muted">Shipping</span>
+                    <span className="font-mono text-bone">
+                      {shippingPaise === 0 ? 'Free' : formatPaise(shippingPaise)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between border-t border-line pt-2">
+                    <span className="font-semibold text-bone">You pay</span>
+                    <span className="font-mono text-bone">{formatPaise(totalPaise)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-baseline justify-between">
+                  <span className="text-muted">Shipping</span>
+                  <span className="text-xs text-dim">confirmed on WhatsApp</span>
+                </div>
+              )}
             </div>
           </section>
 
@@ -444,13 +558,20 @@ export default function CheckoutPage() {
               rather than inviting the customer to hit the same wall again. */}
           {formError?.code === 'ORDERS_CLOSED' ? null : (
             <Button type="submit" variant="primary" disabled={submitting} className="h-14 w-full">
-              {submitting ? 'PLACING ORDER…' : 'PLACE ORDER \u2192'}
+              {submitting
+                ? online
+                  ? 'TAKING YOU TO PAYMENT…'
+                  : 'PLACING ORDER…'
+                : online
+                  ? 'PLACE ORDER AND PAY \u2192'
+                  : 'PLACE ORDER \u2192'}
             </Button>
           )}
 
           <p className="text-xs leading-relaxed text-dim">
-            The next page shows a UPI QR and the exact amount. Nothing is charged here, and
-            nothing goes on the printer until the transfer lands.
+            {online
+              ? 'You pay on PayU’s secure page, then come straight back here. Nothing goes on the printer until the payment lands.'
+              : 'The next page shows a UPI QR and the exact amount. Nothing is charged here, and nothing goes on the printer until the transfer lands.'}
           </p>
         </aside>
       </form>

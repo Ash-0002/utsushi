@@ -25,6 +25,18 @@ export type OrderStatus =
 
 export type PaymentStatus = 'pending' | 'paid' | 'refunded' | 'failed';
 
+/** How the customer pays: a manual UPI transfer, or online through PayU. */
+export type PaymentMethod = 'upi_manual' | 'payu';
+
+/**
+ * What POST /payments/payu/start returns: a form to POST to PayU's page. The
+ * hash on it was made on the server, so the fields are sent exactly as given.
+ */
+export interface PayUForm {
+  action: string;
+  fields: Record<string, string>;
+}
+
 /** What POST /orders returns. */
 export interface CreatedOrder {
   orderNumber: string;
@@ -36,6 +48,8 @@ export interface CreatedOrder {
   totalPaise: number;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
+  /** Absent on orders placed before online payment existed: treat as manual. */
+  paymentMethod?: PaymentMethod;
   dispatchBy?: string | null;
   items: OrderItem[];
   /** Empty when the shop has not set a WhatsApp number yet. */
@@ -81,6 +95,8 @@ export interface NewOrderRequest {
   channel: 'whatsapp' | 'web';
   /** What the customer typed. The server decides whether it applies and for how much. */
   promoCode?: string;
+  /** Omit for the manual UPI flow. 'payu' needs an email and PayU switched on. */
+  paymentMethod?: PaymentMethod;
 }
 
 /** POST /promo/preview — the saving to show before the order is placed. */

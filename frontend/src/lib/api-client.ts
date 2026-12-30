@@ -18,6 +18,7 @@ import type {
   InstagramPostPublic,
   NewOrderRequest,
   PageMeta,
+  PayUForm,
   Product,
   ProductDetail,
   ProductQuery,
@@ -233,6 +234,30 @@ export async function createOrder(
     return { ok: false, error: networkError(err) };
   }
   return readEnvelope<CreatedOrder>(response);
+}
+
+/**
+ * POST /api/v1/payments/payu/start — the signed form that sends the customer
+ * to PayU. The phone proves the order is theirs, as it does for tracking.
+ */
+export async function startPayUPayment(
+  orderNumber: string,
+  phone: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<PayUForm>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${API_PREFIX}/payments/payu/start`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderNumber, phone }),
+      cache: 'no-store',
+      signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    });
+  } catch (err) {
+    return { ok: false, error: networkError(err) };
+  }
+  return readEnvelope<PayUForm>(response);
 }
 
 /** GET /api/v1/orders/:orderNumber. The phone must match or the API 404s. */

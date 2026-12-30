@@ -299,6 +299,25 @@ other than `quote` or `product_image` (the latter requires an admin token).
 
 ---
 
+### `POST /payments/payu/start` · `POST /payments/payu/return` · `POST /payments/payu/webhook`
+
+Online payment through PayU, documented in `PAYMENTS.md`. All three answer
+`501` (start), a redirect to `/track` (return) or a plain `200` (webhook) while
+`PAYU_KEY` is empty.
+
+- **start** takes `{orderNumber, phone}` and answers `{action, fields}`: a signed
+  form the browser POSTs to PayU. A wrong phone or unknown order is `404`, as
+  for tracking. A manual order, a cancelled order or a paid order is `409`.
+- **return** is where PayU sends the customer's browser (a form POST). It
+  settles the result and answers `303` to `/order/<number>?pay=success|failed|pending|unverified`,
+  or to `/track` for a transaction we did not issue. A `GET` here just redirects to `/track`.
+- **webhook** is PayU's own notification. Only the transaction id is read from it,
+  and the server then asks PayU what happened; the notification itself proves
+  nothing. Always `200`.
+
+`POST /orders` also takes `paymentMethod`: omitted or `upi_manual` for the manual
+flow, `payu` for online payment (needs PayU on, and an email of 50 characters or fewer).
+
 ### `POST /payments/razorpay/order` · `POST /payments/razorpay/webhook`
 
 Phase 2 only, documented in `PAYMENTS.md`. Both return `501 NOT_IMPLEMENTED`
@@ -384,6 +403,7 @@ refused with `409` while live products reference the category — reassign first
 | `GET` | `/admin/orders` | `?status=`, `?paymentStatus=`, `?source=`, `?q=` (order number or phone), paginated. Rows carry `source`, `itemsDone`, `itemsTotal`. Default sort: oldest unfulfilled first — this is the work queue |
 | `GET` | `/admin/orders/:id` | Items, events, full address |
 | `PATCH` | `/admin/orders/:id/status` | `{to, note}`. Validates the transition against the state machine in `ARCHITECTURE.md` §6; illegal transition → `409 INVALID_TRANSITION`. Writes `order_events` in the same transaction |
+| `POST` | `/admin/orders/:id/payment/recheck` | Asks PayU about the order's unsettled online payments and applies the answer. `409` when there is nothing to check. Same envelope as the others |
 | `PATCH` | `/admin/orders/:id/payment` | `{paymentStatus, paymentRef}`. This is how a manual UPI transfer is marked paid |
 | `PATCH` | `/admin/orders/:id/note` | Admin-only note |
 | `POST` | `/admin/orders` | An order entered by hand. `{customer, items, source, shippingPaise, paymentStatus (pending\|paid), paymentRef, adminNote, customerNote, relatedOrderId, relationKind}`. An item is a catalogue line `{productId, variantId?, quantity, noCharge?}` (priced by the server) or a custom line `{name, unitPricePaise, quantity}`. `paid` needs `paymentRef`, as for the payment endpoint. Status `received`, `payment_method` `upi_manual`. Sends no owner alert. `201` with the usual order envelope |

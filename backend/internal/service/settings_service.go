@@ -58,8 +58,12 @@ var settingSpecs = map[string]settingSpec{
 var vpaRe = regexp.MustCompile(`^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z][a-zA-Z0-9.\-]{1,32}$`)
 
 type SettingsService struct {
-	settings *repository.SettingsRepo
+	settings       *repository.SettingsRepo
+	onlinePayments bool
 }
+
+// SetOnlinePayments records whether PayU is configured, for the public config.
+func (s *SettingsService) SetOnlinePayments(on bool) { s.onlinePayments = on }
 
 func NewSettingsService(s *repository.SettingsRepo) *SettingsService {
 	return &SettingsService{settings: s}
@@ -224,6 +228,9 @@ type ShopConfig struct {
 	FreeShippingThresholdPaise int    `json:"freeShippingThresholdPaise"`
 	DispatchDaysMin            int    `json:"dispatchDaysMin"`
 	DispatchDaysMax            int    `json:"dispatchDaysMax"`
+	// OnlinePayment is whether checkout may offer PayU. It says nothing about
+	// the credentials, which never leave the server.
+	OnlinePayment bool `json:"onlinePayment"`
 }
 
 // PublicConfig backs GET /api/v1/shop-config.
@@ -241,5 +248,6 @@ func (s *SettingsService) PublicConfig(ctx context.Context) (*ShopConfig, error)
 		FreeShippingThresholdPaise: repository.IntSetting(stored, "free_shipping_threshold_paise", fallbackFreeOver),
 		DispatchDaysMin:            repository.IntSetting(stored, "dispatch_days_min", 3),
 		DispatchDaysMax:            repository.IntSetting(stored, "dispatch_days_max", fallbackDispatch),
+		OnlinePayment:              s.onlinePayments,
 	}, nil
 }
