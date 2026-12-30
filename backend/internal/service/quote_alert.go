@@ -9,6 +9,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/Ash-0002/utsushi/backend/internal/background"
 	"log/slog"
 	"strings"
 
@@ -43,7 +44,7 @@ func (s *QuoteService) notifyQuoteReceived(ctx context.Context, q *models.Quote)
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertSendTimeout)
 
-	go func() {
+	background.Go(func() {
 		defer cancel()
 		if err := s.alerts.Send(sendCtx, msg); err != nil {
 			// Reference and provider status only: the message holds the
@@ -56,7 +57,7 @@ func (s *QuoteService) notifyQuoteReceived(ctx context.Context, q *models.Quote)
 			return
 		}
 		s.logger().Info("quote alert email sent", "quote_reference", reference)
-	}()
+	})
 }
 
 func (s *QuoteService) logger() *slog.Logger {

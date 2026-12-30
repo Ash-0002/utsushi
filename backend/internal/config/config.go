@@ -44,6 +44,9 @@ type Config struct {
 
 	OrderAlert OrderAlertConfig
 
+	// SiteProxySecret is shared with the storefront when it runs on another host
+	// (Amplify) and passes API calls on. See middleware.SiteProxy.
+	SiteProxySecret  string
 	RevalidateURL    string
 	RevalidateSecret string
 
@@ -205,6 +208,7 @@ func Load() (*Config, error) {
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		JWTSecret:        os.Getenv("JWT_SECRET"),
 		WhatsAppNumber:   os.Getenv("WHATSAPP_NUMBER"),
+		SiteProxySecret:  strings.TrimSpace(os.Getenv("SITE_PROXY_SECRET")),
 		RevalidateURL:    os.Getenv("FRONTEND_REVALIDATE_URL"),
 		RevalidateSecret: os.Getenv("FRONTEND_REVALIDATE_SECRET"),
 		R2: R2Config{
@@ -270,6 +274,10 @@ func Load() (*Config, error) {
 		}
 	}
 
+	if n := len(cfg.SiteProxySecret); n > 0 && n < 32 {
+		problems = append(problems, "SITE_PROXY_SECRET must be at least 32 characters")
+	}
+
 	hops, err := strconv.Atoi(envOr("TRUSTED_PROXY_HOPS", "0"))
 	if err != nil || hops < 0 || hops > 3 {
 		problems = append(problems, "TRUSTED_PROXY_HOPS must be a whole number from 0 to 3")
@@ -309,7 +317,7 @@ func Load() (*Config, error) {
 	}
 	if cfg.PayU.Enabled() {
 		// Where the customer lands afterwards, and where PayU posts to. On one
-		// host (the free deployment) these are the same address, so the API
+		// host, or behind a storefront that passes API calls on, these are the same address, so the API
 		// address defaults to the site's; in development the API is its own
 		// port.
 		if cfg.PayU.SiteURL == "" {
@@ -320,7 +328,7 @@ func Load() (*Config, error) {
 			cfg.PayU.SiteURL = "http://localhost:3000"
 		}
 		if cfg.PayU.APIURL == "" {
-			if cfg.FrontendUpstream != "" {
+			if cfg.FrontendUpstream != "" || cfg.SiteProxySecret != "" {
 				cfg.PayU.APIURL = cfg.PayU.SiteURL
 			} else {
 				cfg.PayU.APIURL = fmt.Sprintf("http://localhost:%d", cfg.Port)

@@ -10,6 +10,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/Ash-0002/utsushi/backend/internal/background"
 	"log/slog"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func sendOwnerAlert(ctx context.Context, alerts notify.Sender, log *slog.Logger,
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertSendTimeout)
 
-	go func() {
+	background.Go(func() {
 		defer cancel()
 
 		if err := alerts.Send(sendCtx, msg); err != nil {
@@ -96,7 +97,7 @@ func sendOwnerAlert(ctx context.Context, alerts notify.Sender, log *slog.Logger,
 			return
 		}
 		log.Info("order alert email sent", "order_number", number)
-	}()
+	})
 }
 
 // logger returns the service's logger, or the process default when the

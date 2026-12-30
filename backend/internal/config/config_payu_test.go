@@ -19,7 +19,7 @@ func setPayUEnv(t *testing.T, kv map[string]string) {
 	setBaseEnv(t)
 	// Cleared first so a developer's own backend/.env cannot change a result.
 	for _, k := range []string{"PAYU_KEY", "PAYU_SALT", "PAYU_MODE", "PAYU_METHODS",
-		"PUBLIC_SITE_URL", "PUBLIC_API_URL", "FRONTEND_UPSTREAM"} {
+		"PUBLIC_SITE_URL", "PUBLIC_API_URL", "FRONTEND_UPSTREAM", "SITE_PROXY_SECRET"} {
 		t.Setenv(k, "")
 	}
 	for k, v := range kv {
@@ -159,5 +159,29 @@ func TestPayUSaltNeverAppearsInAnError(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), salt) {
 		t.Errorf("the salt is in the error text: %v", err)
+	}
+}
+
+// On AWS the API sits behind the storefront's address, so PayU returns there
+// without a second variable to set.
+func TestPayUReturnsThroughTheStorefrontWhenItProxies(t *testing.T) {
+	setPayUEnv(t, map[string]string{
+		"APP_ENV": "production", "PAYU_KEY": "k", "PAYU_SALT": "s",
+		"PUBLIC_SITE_URL":   "https://main.example.amplify.app",
+		"SITE_PROXY_SECRET": strings.Repeat("s", 32),
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.PayU.ReturnURL(); got != "https://main.example.amplify.app/api/v1/payments/payu/return" {
+		t.Errorf("return URL = %s", got)
+	}
+}
+
+func TestShortSiteProxySecretIsRefused(t *testing.T) {
+	setPayUEnv(t, map[string]string{"SITE_PROXY_SECRET": "short"})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SITE_PROXY_SECRET") {
+		t.Errorf("err = %v", err)
 	}
 }

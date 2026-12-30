@@ -10,6 +10,7 @@
  * the comparison lives in exactly one function, right here.
  */
 
+import { serverHeaders } from '@/lib/api-base';
 import { API_BASE_URL } from '@/lib/api-client';
 import type { ShopConfig } from '@/types/shop-config';
 
@@ -90,7 +91,7 @@ export async function getShopConfig(signal?: AbortSignal): Promise<ShopConfig | 
      */
     response = await fetch(`${API_BASE_URL}${SHOP_CONFIG_PATH}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...serverHeaders() },
       signal: signal ?? AbortSignal.timeout(TIMEOUT_MS),
       next: { revalidate: REVALIDATE_SECONDS },
     });

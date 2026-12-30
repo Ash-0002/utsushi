@@ -1,5 +1,8 @@
 # Deploying Utsushi for ₹0
 
+> Hosting on AWS (Amplify and Lambda) instead? Use [DEPLOY_AWS.md](DEPLOY_AWS.md).
+> This page is the Render version, which keeps everything in one container.
+
 This puts the whole shop on the internet with no monthly bill: one free
 container on Render, a free Neon database, the Cloudflare R2 buckets you already
 made, and Resend for the owner's email alerts. It takes about an hour, most of

@@ -38,6 +38,7 @@ func New(cfg *config.Config, database *db.DB, log *slog.Logger) *gin.Engine {
 	// that can panic, CORS before the preflight short-circuits.
 	r.Use(
 		middleware.TrustedProxyHops(cfg.TrustedProxyHops),
+		middleware.SiteProxy(cfg.SiteProxySecret),
 		middleware.RequestID(),
 		middleware.Recover(log),
 		middleware.Logger(log),

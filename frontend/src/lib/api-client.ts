@@ -6,7 +6,7 @@
  * component that throws takes the whole page (and the build) with it.
  */
 
-import { API_BASE_URL } from '@/lib/api-base';
+import { API_BASE_URL, serverHeaders } from '@/lib/api-base';
 import type { SignInput, SignedUpload } from '@/lib/upload';
 import type {
   ApiErrorBody,
@@ -102,7 +102,7 @@ async function request<T>(
   try {
     response = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...serverHeaders() },
       signal: options.signal ?? AbortSignal.timeout(timeoutMs),
       ...(options.revalidate === undefined
         ? { cache: 'no-store' as RequestCache }

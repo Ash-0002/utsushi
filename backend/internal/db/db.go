@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,11 @@ func Connect(ctx context.Context, url string) (*DB, error) {
 	// free plan's monthly hours in about four days. With 0, an idle database
 	// stays asleep until a real request needs it.
 	cfg.MaxConns = 10
+	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
+		// Each Lambda copy answers one request at a time, and there can be
+		// several copies, so each takes only what one request can use.
+		cfg.MaxConns = 2
+	}
 	cfg.MinConns = 0
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 5 * time.Minute
